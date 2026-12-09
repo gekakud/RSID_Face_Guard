@@ -21,7 +21,7 @@ Networking on Raspberry Pi OS Bookworm is managed by NetworkManager, so this
 drives `nmcli`. If nmcli isn't present (a non-NetworkManager host), it logs and
 returns without touching anything. Joining Wi-Fi needs polkit authorisation --
 a systemd service has no logind session, so the stock NM rule does not cover it;
-install deploy/50-faceguard-nm.rules (see docs/SETUP_RPI5.md 6.2). Failures are
+install deploy/50-faceguard-nm.rules (see docs/TERMINAL_BRINGUP.md 4.3). Failures are
 logged, not raised, so a network hiccup never crashes the kiosk (registration
 will simply fail next and surface a clear message).
 """

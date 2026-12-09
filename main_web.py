@@ -26,10 +26,10 @@ import signal
 import sys
 
 # --- QtWebEngine runtime requirements (must be set before any Qt import) -----
-# 1. Chromium refuses to run as root with its sandbox on; the kiosk runs as root.
-# 2. Force software OpenGL: the Pi's GL stack under X can't back Chromium's GPU
-#    process, which otherwise silently stalls page loads.
-# RSID_GPU=1 (experimental) lets Chromium use the Pi's GPU instead.
+# 1. Chromium refuses to run as root with its sandbox on, so it is disabled.
+# 2. Default is GPU on Wayland (RSID_GPU=1, set by the launchers). Without it,
+#    force software OpenGL, which avoids stalled page loads on the Pi under X.
+# The code default (no env) is software; run_*.sh and the service set RSID_GPU=1.
 if os.environ.get("RSID_GPU") == "1":
     os.environ.setdefault(
         "QTWEBENGINE_CHROMIUM_FLAGS",

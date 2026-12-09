@@ -2,7 +2,7 @@
 
 How to work with the Python environment, run the app, fix the `rsid_py` import
 error, and set up the QtWebEngine web UI on a Raspberry Pi 5. For a fresh Pi, see
-`docs/SETUP_RPI5.md`.
+`docs/TERMINAL_BRINGUP.md`.
 
 ---
 
@@ -68,8 +68,8 @@ LD_LIBRARY_PATH=$PWD/rpi_py_build_lib python main_web.py
 
 ### As a service (auto-start on boot)
 
-`face-guard.service` runs `run_service.sh`. Steps are in `docs/SETUP_RPI5.md`
-section 8. Useful commands:
+`face-guard.service` runs `run_service.sh`. Steps are in `docs/TERMINAL_BRINGUP.md` section 6.2.
+Useful commands:
 
 ```bash
 sudo systemctl restart face-guard

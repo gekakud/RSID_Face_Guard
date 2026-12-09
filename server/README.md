@@ -272,7 +272,7 @@ from the QR alone. A `local` profile does nothing.
 it to a real logind session, so a systemd service fails with
 `Insufficient privileges`. Install the scoped rule from
 `deploy/50-faceguard-nm.rules` into `/etc/polkit-1/rules.d/`. See
-`docs/SETUP_RPI5.md` §6.2 for the details. If the Pi joins a *new* Wi-Fi it
+`docs/TERMINAL_BRINGUP.md` §4.3 for the details. If the Pi joins a *new* Wi-Fi it
 drops its current connection, so do not pair over the Wi-Fi you are using for
 SSH.
 

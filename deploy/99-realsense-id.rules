@@ -10,5 +10,5 @@
 # This only bites when the app runs as a non-root user (e.g. face-guard.service
 # as User=geka) -- running under sudo masks it.
 #
-# Install: see docs/SETUP_RPI5.md step 6.
+# Install: see docs/TERMINAL_BRINGUP.md section 4.2.
 SUBSYSTEM=="usb", ATTRS{idVendor}=="2aad", ATTRS{idProduct}=="6373", MODE="0660", GROUP="plugdev"

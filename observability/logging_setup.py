@@ -30,7 +30,7 @@ line directly to stdout -- that output happens inside C++ and cannot be
 turned off at runtime. Bridged lines therefore appear twice on the console
 (once raw, once formatted), though the log FILE only ever gets our
 formatted copy. Rebuilding librsid without RSID_DEBUG_CONSOLE would remove
-the raw duplicate (see docs/linux_readme.md for the cmake flow).
+the raw duplicate (see docs/TERMINAL_BRINGUP.md section 10 for the cmake flow).
 """
 
 import logging

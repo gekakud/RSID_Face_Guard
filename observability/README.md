@@ -68,7 +68,7 @@ it *also* writes its own raw line straight to stdout from C++. That write
 can't be disabled at runtime, so each native message shows up twice on the
 console: once raw, once via our bridge. The log **file** only ever receives
 our formatted copy. Rebuilding librsid without `RSID_DEBUG_CONSOLE` removes
-the raw duplicate (see `docs/linux_readme.md` for the cmake flow).
+the raw duplicate (see `docs/TERMINAL_BRINGUP.md` section 10 for the cmake flow).
 
 ### Configuration (`config.py`)
 
