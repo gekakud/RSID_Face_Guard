@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<labwc_config>
+  <core><gap>0</gap></core>
+  <touch deviceName="10-0015 generic ft5x06 (01)" mapToOutput="" mouseEmulation="yes"/>
+  <!-- ITSU kiosk: every window fullscreen and undecorated, so the UI fills the round 720x720 panel -->
+  <windowRules>
+    <windowRule identifier="*" serverDecoration="no">
+      <action name="ToggleFullscreen"/>
+    </windowRule>
+  </windowRules>
+</labwc_config>

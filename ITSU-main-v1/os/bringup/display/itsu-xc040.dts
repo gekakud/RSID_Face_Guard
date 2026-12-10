@@ -1,0 +1,78 @@
+/*
+ * ITSU V1: XC040BHD8685ACT 4.0" 720x720 MIPI panel on CM5 MIPI1 (dsi1), 4 lanes.
+ *  - DSP_RESET: CM5 GPIO16 -> Q6B 2N7002 inverter -> panel RESET. GPIO high = reset asserted,
+ *    so reset-gpios is ACTIVE_HIGH (0).
+ *  - Backlight: CM5 GPIO7 -> 30V_EN (MIC2605 boost U7, LEDA = 30V fixed). Needs 12V input.
+ *  - Touch (not yet): TP on i2c_csi_dsi0 (RP1 i2c6, GPIO38/39 = CM5 SCL0/SDA0) @0x15,
+ *    TP_RESET GPIO17 (inverted), TP_INT GPIO26.
+ */
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2712";
+
+	fragment@0 {
+		target = <&dsi1>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			port {
+				itsu_dsi_out: endpoint {
+					remote-endpoint = <&itsu_panel_in>;
+				};
+			};
+
+			itsu_panel: panel@0 {
+				compatible = "itsu,xc040-st7703";
+				reg = <0>;
+				reset-gpios = <&rp1_gpio 16 0>;
+				backlight = <&itsu_bl>;
+				/* no rotation: the panel's native top is the product's top (UI upright with
+				 * compositor transform "normal"); rotation=<90> showed it a quarter-turn off */
+
+				port {
+					itsu_panel_in: endpoint {
+						remote-endpoint = <&itsu_dsi_out>;
+					};
+				};
+			};
+		};
+	};
+
+	fragment@1 {
+		target-path = "/";
+		__overlay__ {
+			itsu_bl: itsu-backlight {
+				compatible = "gpio-backlight";
+				gpios = <&rp1_gpio 7 0>;
+				default-on;
+			};
+		};
+	};
+
+	/* Touch: Hynitron CST836U, FocalTech-compatible register map (0x00..: mode, gesture,
+	 * touch count, P1 XH/XL/YH/YL ...) -> edt-ft5x06 driver, generic FT (M09) protocol. */
+	fragment@2 {
+		target = <&i2c_csi_dsi0>;	/* RP1 i2c6 on GPIO38/39 = CM5 SCL0/SDA0 */
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+			clock-frequency = <100000>;
+
+			itsu_ts: touchscreen@15 {
+				compatible = "focaltech,ft6236";
+				reg = <0x15>;
+				interrupt-parent = <&rp1_gpio>;
+				interrupts = <26 2>;		/* GPIO26 TP_INT, falling edge */
+				reset-gpios = <&rp1_gpio 17 0>;	/* GPIO17 -> Q6A inverter: high = reset */
+				touchscreen-size-x = <720>;
+				touchscreen-size-y = <720>;
+				/* raw touch coordinates are already in the panel's native (= upright) frame */
+			};
+		};
+	};
+};

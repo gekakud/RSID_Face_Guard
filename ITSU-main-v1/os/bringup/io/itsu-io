@@ -1,0 +1,196 @@
+#!/bin/bash
+# itsu-io - ITSU V1 IO bring-up tests (run on the CM5).
+# Every command restores the pins it touched. GPIO numbers are CM5 / RP1 GPIOs.
+set -u
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+
+# --- pin map (ITSU V1 schematic) ------------------------------------------
+RS485_RX_ENn=2   # U9 /RE  (R17 10k pull-up -> receiver off by default)
+RS485_TX_EN=3    # U9 DE   (R20 10k pull-down -> driver off by default)
+CAM_RST=4        # Q8A -> RealSense EXT_RSTn (HIGH = reset held!)
+DOOR_IN2=5       # J9-2 EXT_IN2_DOOR_STAUS (HIGH = contact closed to GND)
+DOOR_IN1=6       # J9-1 EXT_IN1_DOOR_OUT
+RFID_TX=8; RFID_RX=9   # UART3 -> U14 -> J12
+RS450_EN=10      # U4 TPS25221 -> 5V_USB_RS_450 (J100)
+EXT_FLT=11       # open-drain FAULT of U4/U11/U8/U13 (LOW = fault)
+UART_TX=14; UART_RX=15 # UART0 -> U9 D / R
+BUZ1=18          # Q1A -> LS1 buzzer (BUZ_PWM2 / R57 not fitted)
+W_D0=20; W_D1=21 # Wiegand receivers Q7A/Q7B (HIGH = line pulled low)
+WGND_EN=22       # U8 TPS25221 -> 5V_WGND (Wiegand gate pull-ups)
+RELAY=23         # Q1B -> K1 coil from INT_12V (needs 12V/PoE)
+TERM_OFF=24      # K2 CPC1114N (NC): LOW = 120R termination ON
+RFID_EN=27       # U11 TPS25221 -> 5V_USB_RFID (J12-1) + U14 OE
+
+lev()  { pinctrl get "$1" | grep -q '| hi' && echo 1 || echo 0; }
+hi()   { pinctrl set "$1" op dh; }
+lo()   { pinctrl set "$1" op dl; }
+inp()  { pinctrl set "$1" ip "${2:-pn}"; }
+func() { pinctrl get "$1" | awk '{print $2}'; }
+flt()  { inp $EXT_FLT pu; sleep 0.05; [ "$(lev $EXT_FLT)" = 1 ] && echo "ok" || echo "FAULT (5V_EXT_FLT low)"; }
+hdr()  { printf '\n== %s\n' "$*"; }
+
+cmd_status() {
+  hdr "IO levels (inputs re-armed with correct pulls first)"
+  inp $EXT_FLT pu; inp $DOOR_IN1 pn; inp $DOOR_IN2 pn; inp $W_D0 pn; inp $W_D1 pn; sleep 0.05
+  for p in "$RS485_RX_ENn:RS485_RX_ENn" "$RS485_TX_EN:RS485_TX_EN" "$CAM_RST:CAM_RST(1=reset)" \
+           "$DOOR_IN1:DOOR_IN1(1=closed)" "$DOOR_IN2:DOOR_IN2(1=closed)" "$RS450_EN:5V_RS450_EN" \
+           "$RFID_EN:5V_RFID_EN" "$WGND_EN:5V_WGND_EN" "$EXT_FLT:5V_EXT_FLT(0=fault)" \
+           "$W_D0:W_D0" "$W_D1:W_D1" "$RELAY:RELAY_ON" "$TERM_OFF:TERM_OFF" "$BUZ1:BUZ_PWM1"; do
+    printf '  GPIO%-3s %-22s %s\n' "${p%%:*}" "${p#*:}" "$(pinctrl get ${p%%:*} | cut -d'/' -f1 | sed 's/^ *[0-9]*: //')"
+  done
+  cmd_power
+}
+
+cmd_power() {
+  hdr "power"
+  vcgencmd get_throttled; vcgencmd measure_temp
+  vcgencmd pmic_read_adc | grep -E 'EXT5V_V|3V3_SYS_V|1V8_SYS_V|VDD_CORE_V' | sed 's/^ */  /'
+}
+
+cmd_leds() {
+  hdr "D2 activity LED blinks FAST for 6 s, then D1 power LED blinks SLOW for 6 s"
+  local a p; a=$(grep -o '\[[^]]*\]' /sys/class/leds/ACT/trigger | tr -d '[]')
+  p=$(grep -o '\[[^]]*\]' /sys/class/leds/PWR/trigger | tr -d '[]')
+  echo timer > /sys/class/leds/ACT/trigger; echo 100 > /sys/class/leds/ACT/delay_on; echo 100 > /sys/class/leds/ACT/delay_off
+  sleep 6; echo "$a" > /sys/class/leds/ACT/trigger
+  echo timer > /sys/class/leds/PWR/trigger; echo 500 > /sys/class/leds/PWR/delay_on; echo 500 > /sys/class/leds/PWR/delay_off
+  sleep 6; echo "$p" > /sys/class/leds/PWR/trigger
+  echo "restored: ACT=$a PWR=$p"
+}
+
+cmd_pwrbtn() {
+  local secs=${1:-15} dev
+  dev=/dev/input/$(basename "$(dirname "$(dirname "$(grep -l '^pwr_button$' /sys/class/input/event*/device/name | head -1)")")")
+  hdr "press SW1 (power button) briefly within ${secs}s - events are grabbed, the unit will NOT shut down"
+  timeout "$secs" evtest --grab "$dev" 2>/dev/null | grep --line-buffered -E 'KEY_POWER' || true
+  echo "(end)"
+}
+
+cmd_buzzer() {
+  local hz=${1:-2700} ms=${2:-1500} half
+  half=$(( 500000 / hz ))
+  hdr "buzzer: ${hz} Hz for ${ms} ms on GPIO${BUZ1}"
+  timeout "$(awk "BEGIN{print $ms/1000}")" gpioset -c gpiochip0 -t "${half}us" "$BUZ1=1" 2>/dev/null
+  inp $BUZ1 pd
+}
+
+cmd_buzzer_sweep() {
+  hdr "buzzer sweep - note which frequency is loudest"
+  for f in 1000 1500 2000 2500 2700 3000 3500 4000 4500; do echo "  $f Hz"; cmd_buzzer "$f" 700 >/dev/null; sleep 0.3; done
+}
+
+cmd_relay() {
+  case "${1:-click}" in
+    on)  hi $RELAY; echo "relay ON (COM-NO closed)";;
+    off) lo $RELAY; echo "relay OFF (COM-NC closed)";;
+    click) hdr "relay K1: 3 x (1 s ON, 1 s OFF) - needs 12V/PoE input"
+           for i in 1 2 3; do hi $RELAY; echo "  ON"; sleep 1; lo $RELAY; echo "  OFF"; sleep 1; done;;
+  esac
+}
+
+cmd_doors() {
+  local secs=${1:-20} a b pa=x pb=x end=$((SECONDS + ${1:-20}))
+  inp $DOOR_IN1 pn; inp $DOOR_IN2 pn
+  hdr "door inputs for ${secs}s: short J9-1 (IN1) or J9-2 (IN2) to J9-3 (GND)"
+  while [ $SECONDS -lt $end ]; do
+    a=$(lev $DOOR_IN1); b=$(lev $DOOR_IN2)
+    if [ "$a$b" != "$pa$pb" ]; then
+      printf '  %(%T)T  IN1(GPIO6)=%s  IN2(GPIO5)=%s\n' -1 "$([ $a = 1 ] && echo CLOSED || echo open)" "$([ $b = 1 ] && echo CLOSED || echo open)"
+      pa=$a; pb=$b
+    fi
+    sleep 0.05
+  done
+}
+
+rail_pin() { case "$1" in rs450) echo $RS450_EN;; rfid) echo $RFID_EN;; wgnd) echo $WGND_EN;; *) echo "";; esac; }
+cmd_rail() {
+  local pin; pin=$(rail_pin "${1:-}"); [ -n "$pin" ] || { echo "usage: rail rs450|rfid|wgnd on|off"; return 2; }
+  if [ "${2:-on}" = on ]; then hi "$pin"; else lo "$pin"; fi
+  sleep 0.3
+  echo "5V rail $1 -> ${2:-on} (GPIO$pin); fault line: $(flt)"
+}
+
+cmd_term() {
+  if [ "${1:-on}" = on ]; then lo $TERM_OFF; echo "RS485 120R termination ON (GPIO24 low)"; else hi $TERM_OFF; echo "RS485 termination OFF (GPIO24 high)"; fi
+}
+
+cmd_rs485_loop() {
+  hdr "RS485 local loopback through U9 (driver + receiver both enabled)"
+  local getty; getty=$(systemctl is-active serial-getty@ttyAMA0)
+  systemctl stop serial-getty@ttyAMA0 2>/dev/null; dmesg -n 1
+  lo $RS485_RX_ENn; hi $RS485_TX_EN
+  python3 - <<'EOF'
+import os, termios, time, select, random
+fd = os.open("/dev/ttyAMA0", os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+a = termios.tcgetattr(fd)
+a[0] = 0; a[1] = 0; a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL; a[3] = 0
+a[4] = a[5] = termios.B115200
+termios.tcsetattr(fd, termios.TCSANOW, a); termios.tcflush(fd, termios.TCIOFLUSH)
+ok = 0
+for i in range(3):
+    msg = ("ITSU-RS485-%04d\n" % random.randint(0, 9999)).encode()
+    os.write(fd, msg); got = b""; end = time.time() + 1
+    while time.time() < end and len(got) < len(msg):
+        if select.select([fd], [], [], 0.1)[0]: got += os.read(fd, 256)
+    print("  sent %-18r got %-18r %s" % (msg, got, "OK" if got == msg else "MISMATCH")); ok += got == msg
+print("RS485 LOOPBACK:", "PASS" if ok == 3 else "FAIL (%d/3)" % ok)
+EOF
+  lo $RS485_TX_EN; inp $RS485_RX_ENn pu
+  [ "$getty" = active ] && systemctl start serial-getty@ttyAMA0
+}
+
+cmd_wiegand_loop() {
+  hdr "Wiegand receivers driven by the RS485 driver (A=W_D0, B=W_D1)"
+  local f14 r1 r2 r3; f14=$(func $UART_TX)
+  hi $WGND_EN; inp $W_D0 pn; inp $W_D1 pn
+  hi $RS485_RX_ENn; lo $RS485_TX_EN; sleep 0.2
+  r1="$(lev $W_D0)$(lev $W_D1)"                       # idle: expect 00
+  pinctrl set $UART_TX op dl; hi $RS485_TX_EN; sleep 0.1
+  r2="$(lev $W_D0)$(lev $W_D1)"                       # A low: expect 10
+  pinctrl set $UART_TX op dh; sleep 0.1
+  r3="$(lev $W_D0)$(lev $W_D1)"                       # B low: expect 01
+  lo $RS485_TX_EN; pinctrl set $UART_TX "$f14"; inp $RS485_RX_ENn pu; lo $WGND_EN
+  printf '  %-26s W_D0=%s W_D1=%s  expect 0 0\n' "bus idle (driver off)" ${r1:0:1} ${r1:1:1}
+  printf '  %-26s W_D0=%s W_D1=%s  expect 1 0\n' "A (D0) driven low" ${r2:0:1} ${r2:1:1}
+  printf '  %-26s W_D0=%s W_D1=%s  expect 0 1\n' "B (D1) driven low" ${r3:0:1} ${r3:1:1}
+  [ "$r1$r2$r3" = "001001" ] && echo "WIEGAND LOOPBACK: PASS" || echo "WIEGAND LOOPBACK: FAIL"
+}
+
+cmd_rsid() {
+  case "${1:-on}" in
+    on)  hdr "RealSense ID: 5V on (GPIO10), reset released (GPIO4 low)"
+         lo $CAM_RST; hi $RS450_EN; sleep 5
+         echo "fault line: $(flt)"
+         lsusb | grep -i -E '2aad|realsense|intel' || echo "  no RealSense USB device found"; ls /dev/ttyACM* 2>/dev/null;;
+    off) lo $RS450_EN; hi $CAM_RST; echo "RealSense 5V off, reset held";;
+  esac
+}
+
+cmd_eth() {
+  hdr "Ethernet"
+  echo "  carrier: $(cat /sys/class/net/eth0/carrier 2>/dev/null || echo 0)  speed: $(cat /sys/class/net/eth0/speed 2>/dev/null)Mb/s  duplex: $(cat /sys/class/net/eth0/duplex 2>/dev/null)"
+  ip -4 -br addr show eth0
+  local gw; gw=$(ip -4 route show default dev eth0 2>/dev/null | awk '{print $3; exit}')
+  [ -n "$gw" ] && ping -c 3 -W 1 "$gw" | tail -2
+}
+
+cmd_wifi() { hdr "Wi-Fi"; nmcli -t -f NAME,DEVICE,STATE con show --active; iw dev wlan0 info | grep -E 'ssid|type|channel'; }
+cmd_bt()   { hdr "Bluetooth"; bluetoothctl show 2>/dev/null | grep -E 'Controller|Powered|Name' || echo "  no controller"; }
+cmd_usb()  { hdr "USB"; lsusb; }
+
+usage() {
+  sed -n '2,3p' "$0"
+  echo "commands: status power leds pwrbtn [s] buzzer [hz] [ms] buzzer-sweep relay [click|on|off]"
+  echo "          doors [s] rail rs450|rfid|wgnd on|off term on|off rs485-loop wiegand-loop"
+  echo "          rsid on|off eth wifi bt usb"
+}
+
+c=${1:-help}; shift || true
+case "$c" in
+  status) cmd_status;; power) cmd_power;; leds) cmd_leds;; pwrbtn) cmd_pwrbtn "$@";;
+  buzzer) cmd_buzzer "$@";; buzzer-sweep) cmd_buzzer_sweep;; relay) cmd_relay "$@";;
+  doors) cmd_doors "$@";; rail) cmd_rail "$@";; term) cmd_term "$@";;
+  rs485-loop) cmd_rs485_loop;; wiegand-loop) cmd_wiegand_loop;; rsid) cmd_rsid "$@";;
+  eth) cmd_eth;; wifi) cmd_wifi;; bt) cmd_bt;; usb) cmd_usb;;
+  *) usage;;
+esac

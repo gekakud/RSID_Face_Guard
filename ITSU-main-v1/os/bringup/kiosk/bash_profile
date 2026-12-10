@@ -1,0 +1,4 @@
+# ITSU kiosk: start labwc on the local console (tty1) only
+if [ -z "$WAYLAND_DISPLAY" ] && [ "$(tty)" = /dev/tty1 ]; then
+    exec labwc > /tmp/labwc.log 2>&1
+fi

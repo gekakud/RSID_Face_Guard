@@ -1,0 +1,114 @@
+ITSU fixes for gekakud/RSID_Face_Guard (branch new_qr_code_test, 02f05fe), found on ITSU V1 2026-11-12.
+Applied by configure-face-guard.sh. Worth upstreaming; none is ITSU-specific.
+
+1. web_window.py, camera-error MutationObserver: it sets err.hidden = true on every
+   'hidden' mutation, and setting the attribute queues a new record even when the value
+   doesn't change, so it re-triggers itself forever once the page first un-hides the
+   element (getUserMedia failing at load). The renderer's main thread pegs at 100%,
+   grows to 1.5 GB, and DevTools/runJavaScript never get a turn. Guard: only set when false.
+2. web_window.py, tap-to-wake bridge: the page is served from http://127.0.0.1:8791,
+   and Chromium refuses to load qrc:///qtwebchannel/qwebchannel.js from it ("Not
+   allowed to load local resource"), so window.pyBridge never existed and screen taps
+   never reached Python. The script is now read from Qt's resources and injected.
+3. frame_server.py: while the preview is paused, the MJPEG stream re-sent the dark
+   placeholder 20x/s; each part repaints the always-visible camera layer under the
+   screensaver, which cost ~1.5 cores of software compositing at idle. It is now sent
+   once plus a 2 s keep-alive (the page's stall watchdog fires at 4 s). Live frames
+   are unchanged.
+
+diff --git a/gui_web/frame_server.py b/gui_web/frame_server.py
+index 6b3c482..135896e 100644
+--- a/gui_web/frame_server.py
++++ b/gui_web/frame_server.py
+@@ -167,13 +167,25 @@ def make_handler(directory, streamer, stream_fps):
+             self.end_headers()
+             interval = 1.0 / stream_fps
+             placeholder = _placeholder_jpeg()
++            # While paused, re-send the placeholder only as a keep-alive: every
++            # part repaints the always-visible camera layer, and recompositing
++            # the page 20x/s in software rendering costs ~1.5 cores on a CM5
++            # even on the idle screen. The page's stall watchdog fires at 4 s.
++            keepalive_sec = 2.0
++            sent_placeholder_at = None
+             try:
+                 while True:
+                     # A paused preview yields None (stale). Push the neutral
+                     # placeholder rather than skipping, otherwise the browser
+                     # keeps showing the last live frame and the screen looks
+                     # frozen mid-authentication.
+-                    frame = streamer.latest() or placeholder
++                    live = streamer.latest()
++                    if live is None and sent_placeholder_at is not None and \
++                            time.monotonic() - sent_placeholder_at < keepalive_sec:
++                        time.sleep(interval)
++                        continue
++                    frame = live or placeholder
++                    sent_placeholder_at = None if live else time.monotonic()
+                     self.wfile.write(b"--FRAME\r\n")
+                     self.wfile.write(b"Content-Type: image/jpeg\r\n")
+                     self.wfile.write(f"Content-Length: {len(frame)}\r\n\r\n".encode())
+diff --git a/gui_web/web_window.py b/gui_web/web_window.py
+index e44996e..0125749 100644
+--- a/gui_web/web_window.py
++++ b/gui_web/web_window.py
+@@ -52,6 +52,20 @@ from observability.logging_setup import get_logger
+ 
+ log = get_logger("gui")
+ 
++def _qwebchannel_js() -> str:
++    """Qt's qwebchannel.js, read from Qt's resources so it can be injected into
++    the http:// page (which may not load qrc:/// itself)."""
++    from PySide6.QtCore import QFile, QIODevice
++    f = QFile(":/qtwebchannel/qwebchannel.js")
++    if not f.open(QIODevice.OpenModeFlag.ReadOnly):
++        log.error("qwebchannel.js not found in Qt resources -- tap-to-wake disabled")
++        return ""
++    try:
++        return bytes(f.readAll()).decode("utf-8") + "\n;"
++    finally:
++        f.close()
++
++
+ WINDOW_NAME = "RealSenseID Host Mode (Web)"
+ 
+ HERE = os.path.dirname(os.path.abspath(__file__))
+@@ -114,15 +128,17 @@ BRIDGE_SETUP_JS = """
+   }
+   // Keep the camera-error overlay hidden even if getUserMedia rejects later.
+   if (err) {
+-    new MutationObserver(function() { err.hidden = true; })
++    new MutationObserver(function() { if (!err.hidden) err.hidden = true; })
+       .observe(err, { attributes: true, attributeFilter: ['hidden'] });
+   }
+ 
+   // 2. Wire the QWebChannel bridge (JS -> Python) for tap-to-wake (face_only
+   //    mode -- a tap anywhere while resting starts an auth session; ignored
+   //    while a session/result is already showing).
+-  var script = document.createElement('script');
+-  script.src = 'qrc:///qtwebchannel/qwebchannel.js';
++  // qwebchannel.js is injected from Python before this script runs: a page
++  // served over http:// may not load qrc:/// ("Not allowed to load local
++  // resource"), which left window.pyBridge undefined and tap-to-wake dead.
++  var script = { onload: null };
+   script.onload = function() {
+     new QWebChannel(qt.webChannelTransport, function(channel) {
+       window.pyBridge = channel.objects.pyBridge;
+@@ -134,7 +150,8 @@ BRIDGE_SETUP_JS = """
+       });
+     });
+   };
+-  document.head.appendChild(script);
++  if (window.QWebChannel) { script.onload(); }
++  else { console.log('QWebChannel missing: tap-to-wake bridge not wired'); }
+ })();
+ """
+ 
+@@ -634,7 +651,7 @@ class GUIWeb(QMainWindow):
+         if not ok:
+             return
+         self._page_ready = True
+-        self.view.page().runJavaScript(BRIDGE_SETUP_JS)
++        self.view.page().runJavaScript(_qwebchannel_js() + BRIDGE_SETUP_JS)
+         self.view.page().runJavaScript(STATUS_OVERLAY_SETUP_JS)
+         hint = "Tap the display to enter" if config.mode_uses_tap_to_wake() else "Tap your card to enter"
+         self.device_ui.set_hint_text(hint)

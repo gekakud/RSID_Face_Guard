@@ -1,0 +1,114 @@
+#cloud-config
+# ITSU V1 bring-up first boot (Raspberry Pi OS Trixie, cloud-init).
+# Gives us a way in without a serial console:
+#   - Wi-Fi AP  "ITSU-bringup" / "itsu-bringup"  -> unit at 10.42.0.1
+#   - USB-C Ethernet gadget (same port used for flashing) -> unit at 10.12.194.1
+#   - Ethernet DHCP client (NetworkManager default)
+# Login: itsu / itsu  (plus the ssh key below). Bring-up only - not for production.
+
+hostname: itsu
+timezone: Asia/Jerusalem
+manage_etc_hosts: true
+
+users:
+  - name: itsu
+    gecos: ITSU bring-up
+    shell: /bin/bash
+    groups: [adm, dialout, sudo, audio, video, plugdev, users, input, render, netdev, gpio, i2c, spi]
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: false
+    plain_text_passwd: itsu
+    ssh_authorized_keys:
+      - ssh-ed25519 __SSH_PUBKEY__
+
+# Raspberry Pi OS specific: enable sshd on first boot.
+enable_ssh: true
+ssh_pwauth: true
+
+write_files:
+  # NetworkManager keyfile (not netplan) so it survives netplan regeneration.
+  # 2.4 GHz ch6, WPA2-PSK/CCMP; PMF disabled - brcmfmac AP is flaky with it.
+  # ipv4.method=shared -> NM runs dnsmasq for DHCP on 10.42.0.0/24.
+  - path: /etc/NetworkManager/system-connections/itsu-ap.nmconnection
+    owner: root:root
+    permissions: '0600'
+    content: |
+      [connection]
+      id=itsu-ap
+      type=wifi
+      interface-name=wlan0
+      autoconnect=true
+      autoconnect-priority=100
+
+      [wifi]
+      mode=ap
+      ssid=ITSU-bringup
+      band=bg
+      channel=6
+
+      [wifi-security]
+      key-mgmt=wpa-psk
+      proto=rsn
+      pairwise=ccmp
+      group=ccmp
+      pmf=1
+      psk=itsu-bringup
+
+      [ipv4]
+      method=shared
+      address1=10.42.0.1/24
+
+      [ipv6]
+      method=disabled
+
+  # The USB-C gadget link (NM "shared") gives the host an address only: no
+  # default route and no DNS. Otherwise a Mac whose own Ethernet is unplugged
+  # routes its internet through the unit and loses it (seen 2026-11-08).
+  - path: /etc/NetworkManager/dnsmasq-shared.d/itsu-usb0-no-gateway.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      dhcp-option=tag:usb0,option:router
+      dhcp-option=tag:usb0,option:dns-server
+
+  # CPU governor: schedutil instead of Raspberry Pi OS's tuned ondemand, which
+  # held the idle kiosk at 2.4 GHz / 0.85 V ~85% of the time (same file name
+  # overrides /usr/lib/udev/rules.d/60-ondemand-governor.rules).
+  - path: /etc/udev/rules.d/60-ondemand-governor.rules
+    owner: root:root
+    permissions: '0644'
+    content: |
+      KERNEL=="cpu*", SUBSYSTEM=="cpu", ATTR{cpufreq/scaling_governor}="schedutil"
+
+  # RealSense F450 raw USB node for non-root users: the face-guard app's preview
+  # (libuvc) opens /dev/bus/usb/..., which is root-only by default
+  # (same as the app's deploy/99-realsense-id.rules).
+  - path: /etc/udev/rules.d/99-realsense-id.rules
+    owner: root:root
+    permissions: '0644'
+    content: |
+      SUBSYSTEM=="usb", ATTRS{idVendor}=="2aad", ATTRS{idProduct}=="6373", MODE="0660", GROUP="plugdev"
+
+  # Keep the journal across reboots (Pi OS ships Storage=volatile), so an
+  # unexpected reset can be investigated with `journalctl -b -1`.
+  - path: /etc/systemd/journald.conf.d/99-itsu-persistent.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Journal]
+      Storage=persistent
+      SystemMaxUse=100M
+
+# Note: do NOT use `rpi: enable_usb_gadget` - cloud-init reboots mid-first-boot
+# after it. We set dwc2 peripheral mode in config.txt ourselves and just load
+# the gadget here. Do NOT enable `rpi: interfaces: i2c` either: GPIO2/3 are the
+# RS485 RX/TX enables on this board.
+runcmd:
+  - [raspi-config, nonint, do_wifi_country, IL]
+  - [rfkill, unblock, wifi]
+  - [nmcli, radio, wifi, "on"]
+  - [nmcli, connection, reload]
+  - [nmcli, connection, up, itsu-ap]
+  - [rpi-usb-gadget, "on", -f]
+  - [modprobe, g_ether]
+  - [systemctl, enable, --now, ssh]
