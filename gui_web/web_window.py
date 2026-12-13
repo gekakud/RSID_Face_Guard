@@ -52,6 +52,20 @@ from observability.logging_setup import get_logger
 
 log = get_logger("gui")
 
+
+def _qwebchannel_js() -> str:
+    """Qt's qwebchannel.js from Qt resources, injected because http:// pages can't load qrc:///."""
+    from PySide6.QtCore import QFile, QIODevice
+    f = QFile(":/qtwebchannel/qwebchannel.js")
+    if not f.open(QIODevice.OpenModeFlag.ReadOnly):
+        log.error("qwebchannel.js not found in Qt resources -- tap-to-wake disabled")
+        return ""
+    try:
+        return bytes(f.readAll()).decode("utf-8") + "\n;"
+    finally:
+        f.close()
+
+
 WINDOW_NAME = "RealSenseID Host Mode (Web)"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -115,15 +129,15 @@ BRIDGE_SETUP_JS = """
   }
   // Keep the camera-error overlay hidden even if getUserMedia rejects later.
   if (err) {
-    new MutationObserver(function() { err.hidden = true; })
+    new MutationObserver(function() { if (!err.hidden) err.hidden = true; })
       .observe(err, { attributes: true, attributeFilter: ['hidden'] });
   }
 
   // 2. Wire the QWebChannel bridge (JS -> Python) for tap-to-wake (face_only
   //    mode -- a tap anywhere while resting starts an auth session; ignored
   //    while a session/result is already showing).
-  var script = document.createElement('script');
-  script.src = 'qrc:///qtwebchannel/qwebchannel.js';
+  // qwebchannel.js is injected from Python before this script (see _qwebchannel_js).
+  var script = { onload: null };
   script.onload = function() {
     new QWebChannel(qt.webChannelTransport, function(channel) {
       window.pyBridge = channel.objects.pyBridge;
@@ -135,7 +149,8 @@ BRIDGE_SETUP_JS = """
       });
     });
   };
-  document.head.appendChild(script);
+  if (window.QWebChannel) { script.onload(); }
+  else { console.log('QWebChannel missing: tap-to-wake bridge not wired'); }
 })();
 """
 
@@ -635,7 +650,7 @@ class GUIWeb(QMainWindow):
         if not ok:
             return
         self._page_ready = True
-        self.view.page().runJavaScript(BRIDGE_SETUP_JS)
+        self.view.page().runJavaScript(_qwebchannel_js() + BRIDGE_SETUP_JS)
         self.view.page().runJavaScript(STATUS_OVERLAY_SETUP_JS)
         hint = "Tap the display to enter" if config.mode_uses_tap_to_wake() else "Tap your card to enter"
         self.device_ui.set_hint_text(hint)

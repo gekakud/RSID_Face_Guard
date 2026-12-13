@@ -19,7 +19,7 @@ PY="$APP/.venv/bin/python"
 ENABLE="$HOME/.config/itsu-kiosk/app-enabled"
 CAMVIEW="$HOME/.config/itsu-kiosk/camview"   # bring-up live camera view, see itsu-camview
 
-export DISPLAY="${DISPLAY:-:0}" QT_QPA_PLATFORM=xcb PYTHONUNBUFFERED=1
+export DISPLAY="${DISPLAY:-:0}" PYTHONUNBUFFERED=1
 # The app's own Chromium flags (main_web.py uses setdefault, so these replace them), plus
 # reduced motion: demo_ui/styles.css then stops the screensaver's animated background,
 # which costs ~1.5 cores in software rendering (IO plan, finding 8).
@@ -27,6 +27,14 @@ export QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox --disable-gpu --disable-gpu-comp
 # Bring-up only: DevTools on loopback, so kiosk/cdp.py can inspect and screenshot the page over ssh.
 export QTWEBENGINE_REMOTE_DEBUGGING=127.0.0.1:9222
 export LD_LIBRARY_PATH="$APP/rpi_py_build_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# RSID port: GPU on native Wayland, same as run_service.sh. Needs libwayland-egl1.
+# Touch ~/.config/itsu-kiosk/software for Xwayland + software rendering instead.
+if [ -f "$HOME/.config/itsu-kiosk/software" ]; then
+    export QT_QPA_PLATFORM=xcb
+else
+    unset QTWEBENGINE_CHROMIUM_FLAGS
+    export RSID_GPU=1 QT_QPA_PLATFORM=wayland
+fi
 
 STANDBY_JS='window.deviceUI.screensaverBasic();
 (function () { var s = document.createElement("style");

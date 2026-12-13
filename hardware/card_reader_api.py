@@ -41,6 +41,7 @@ def _reader_module():
         names = {
             "simulated": "card_read_write_simulator",
             "gwiot_hid": "gwiot_hid_card_reader",
+            "gwiot_uart": "gwiot_uart_card_reader",
             "wiegand_gpio": "wiegand_card_reader",
         }
         if config.CARD_READER_BACKEND not in names:

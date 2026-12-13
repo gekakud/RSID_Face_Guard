@@ -8,15 +8,17 @@
 set -e
 APP="${1:-$HOME/RSID_Face_Guard}"
 PATCH="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)/face-guard-itsu.patch"
-if git -C "$APP" apply --reverse --check "$PATCH" 2>/dev/null; then
-    echo "face-guard-itsu.patch: already applied"
-else
+# RSID port: the patch's fixes are in the app source now; apply it only to an old checkout.
+if [ -f "$PATCH" ] && ! grep -q "_qwebchannel_js" "$APP/gui_web/web_window.py"; then
     git -C "$APP" apply "$PATCH" && echo "face-guard-itsu.patch: applied"
+else
+    echo "face-guard-itsu.patch: not needed"
 fi
 python3 - "$APP/config.py" <<'PY'
 import re, sys
 path = sys.argv[1]
-want = {"RELAY_PIN": "23", "RELAY_ACTIVE_LOW": "False", "APPLY_NETWORK_PROFILE": "False"}
+want = {"RELAY_PIN": "23", "RELAY_ACTIVE_LOW": "False", "APPLY_NETWORK_PROFILE": "False",
+        "CARD_READER_BACKEND": '"gwiot_uart"'}
 src = open(path).read()
 for key, val in want.items():
     pat = re.compile(rf"^({key}\s*=\s*)([^#\n]*?)(\s*(#.*)?)$", re.M)
