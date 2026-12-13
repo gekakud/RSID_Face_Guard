@@ -1,8 +1,10 @@
 # ITSU kiosk (bring-up state, 2026-11-12)
 
 The face-guard UI (`gekakud/RSID_Face_Guard`, branch `new_qr_code_test`) is a
-720x720 QtWebEngine window. On ITSU it runs under **labwc** (Wayland) through
-**Xwayland** (`QT_QPA_PLATFORM=xcb`) on the round DSI panel.
+720x720 QtWebEngine window. On ITSU it runs under **labwc** (Wayland) on the round DSI panel,
+with GPU rendering on native Wayland (`RSID_GPU=1`, `QT_QPA_PLATFORM=wayland`, needs `libwayland-egl1`).
+`touch ~/.config/itsu-kiosk/software` switches it to Xwayland and software rendering (`xcb`).
+The app is deployed with [`../../rsid-port/`](../../rsid-port/README.md).
 
 ## Boot chain
 1. `raspi-config nonint do_boot_behaviour B2`: console autologin as `itsu` on tty1.
@@ -39,22 +41,23 @@ The UI is on screen about 20 s after power-on.
 - **Bring-up camera view:** a pending request from [`itsu-camview`](itsu-camview) takes priority. See below.
 
 Log: `/tmp/itsu-kiosk.log`. The app is enabled on the bring-up unit (2026-11-12). To enable it
-elsewhere, run `configure-face-guard.sh` (below), then
-`mkdir -p ~/.config/itsu-kiosk && touch ~/.config/itsu-kiosk/app-enabled`, then reboot.
+elsewhere, deploy it with `rsid-port/deploy-to-itsu.sh`, which also sets `app-enabled` and restarts the session.
 
 ## Face-guard app on ITSU
 - **Camera:**
   - On from boot: `config.txt` sets `gpio=10=op,dh` (5V on) and `gpio=4=op,dl` (out of reset),
     also in `prepare-image.sh`.
   - Non-root access to its raw USB node needs the udev rule in `firstboot/user-data`.
-- **[`configure-face-guard.sh`](configure-face-guard.sh)** adapts an app checkout. It's idempotent.
-  - `config.py`: `RELAY_PIN=23`, `RELAY_ACTIVE_LOW=False`, `APPLY_NETWORK_PROFILE=False`.
-  - [`face-guard-itsu.patch`](face-guard-itsu.patch): three app bug fixes, explained in the patch
-    header and worth sending upstream:
-    - an endless MutationObserver loop (renderer pegged at 100% and 1.5 GB);
-    - tap-to-wake never reaching Python (`qwebchannel.js` blocked from the http:// page);
-    - the idle MJPEG placeholder repainting the page 20 times a second.
-  - Idle load: ~6% CPU total after the fixes, ~43% before.
+- **Config:** `rsid-port/itsu.profile` sets the ITSU values in `config.py` (relay GPIO23 active high,
+  `APPLY_NETWORK_PROFILE=False`, card reader `gwiot_uart`, device mode). `rsid-port/apply-profile.py` applies it.
+- **[`configure-face-guard.sh`](configure-face-guard.sh) and [`face-guard-itsu.patch`](face-guard-itsu.patch)**
+  are the original bring-up way of adapting a checkout; the deploy no longer calls them.
+  The patch fixes three bugs, explained in its header and worth sending upstream:
+  - an endless MutationObserver loop (renderer pegged at 100% and 1.5 GB);
+  - tap-to-wake never reaching Python (`qwebchannel.js` blocked from the http:// page);
+  - the idle MJPEG placeholder repainting the page 20 times a second.
+  The app source now carries the first two (`gui_web/web_window.py`); they are untested on the current code.
+  The third no longer applies, since `frame_server.py` was rewritten.
 - **An unprovisioned device denies everything.** Sessions start only once the device is bound to the
   dashboard server: `is_page_ready` needs `binding.identity`.
   - Binding needs internet and a technician QR shown to the camera during the 8 s "Init Mode" window
@@ -127,16 +130,13 @@ It opens on top of the kiosk window and cycles screensaver → camera → succes
 expected: the browser can't open the RealSense.
 
 ## Known issues
-- **Heat: the UI renders in software.** The app forces `--disable-gpu` and
-  `QT_OPENGL=software`. Its comment says the Pi's GL stack under X stalls
-  Chromium's GPU process. Result: the demo keeps about 2 of 4 cores busy. With
-  no heatsink the CM5 reached **85.6 °C and throttled to 1.5 GHz in about 6 min**
-  (IO plan, finding 8). To fix: a heatsink, plus trying GPU rendering
-  (EGL/GLES under Xwayland, or Qt's native Wayland platform).
-  - **At idle it's fine:** the standby screen pauses its animations. The app's screensaver stands still
-    because `itsu-kiosk` passes `--force-prefers-reduced-motion`, which the designer's CSS honours.
-  - **Camera use still costs CPU:** live preview, Init Mode and sessions. The CM5 still throttles
-    at 85 °C without a heatsink.
+- **Heat.** With no heatsink the CM5 reached **85.6 °C and throttled to 1.5 GHz in about 6 min** with the
+  software-rendered app (IO plan, finding 8). 2026-12-13, with the current app and GPU rendering on native Wayland
+  (this section's old "software only" cause no longer applies): 85-88 °C at idle, throttled (1.0-1.5 GHz,
+  max 2.4 GHz), so the app is not the main cause. Cooling is unchecked.
+  - On Xwayland the app's screensaver stands still because `itsu-kiosk` passed `--force-prefers-reduced-motion`.
+    The GPU path drops that flag, so the animation runs.
+  - **Memory:** after 32 h the renderer held 1.2 GB on the 2 GB board and swap was full. Cause not found.
 - **App Wiegand transmitter defaults to GPIO22/23.** On ITSU those are 5V_WGND_EN and the relay.
   - It fails at start with "GPIO busy", only because the relay claims GPIO23 first.
   - There's no config switch to turn it off. ITSU has no Wiegand TX anyway (IO plan, finding 5).
