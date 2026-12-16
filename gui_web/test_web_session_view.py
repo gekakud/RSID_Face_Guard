@@ -21,6 +21,12 @@ class FakeDeviceUI:
     def set_attendance_enabled(self, on):
         self.calls.append(f"attendance_enabled={on}")
 
+    def stream(self, on):
+        self.calls.append(f"stream={on}")
+
+    def camera(self):
+        self.calls.append("camera")
+
 
 def _view():
     ui = FakeDeviceUI()
@@ -34,7 +40,7 @@ def test_non_time_registry_modes_hide_direction_control(mode, monkeypatch):
 
     view.show_idle()
 
-    assert ui.calls == ["screensaver_basic"]
+    assert ui.calls == ["stream=False", "screensaver_basic"]
 
 
 def test_time_registry_shows_direction_control(monkeypatch):
@@ -44,4 +50,14 @@ def test_time_registry_shows_direction_control(monkeypatch):
     view.show_idle()
 
     # The control ships hidden in index.html, so it must be switched on too.
-    assert ui.calls == ["attendance_enabled=True", "screensaver"]
+    assert ui.calls == ["stream=False", "attendance_enabled=True", "screensaver"]
+
+
+def test_camera_screens_open_the_stream():
+    ui, view = _view()
+
+    view.show_camera()
+    view.show_scanning()
+
+    assert ui.calls == ["stream=True", "camera", "stream=True", "camera"]
+

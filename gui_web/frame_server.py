@@ -44,7 +44,7 @@ class CameraStreamer:
     STALE_AFTER_SEC = 0.5
 
     def __init__(self, preview_controller, jpeg_quality: int = 55, mirror: bool = False,
-                 max_width: int = 704):
+                 max_width: int = 720):
         self.preview = preview_controller
         self.jpeg_quality = jpeg_quality
         self.mirror = mirror
@@ -213,8 +213,8 @@ def make_handler(directory, streamer, stream_fps):
                     self.wfile.write(frame)
                     self.wfile.write(b"\r\n")
                     last_sent = now
-            except (BrokenPipeError, ConnectionResetError):
-                pass  # client (the <img>) navigated away / reloaded
+            except OSError:
+                pass  # client (the <img>) closed the stream or reloaded
 
         def log_message(self, *args):
             pass  # keep the console quiet

@@ -100,13 +100,27 @@ BRIDGE_SETUP_JS = """
     // -- same origin as the page, so no CORS/mixed-content issues. Chromium
     // decodes multipart/x-mixed-replace natively, so this is as fast as the
     // Qt UI's own preview path (no JS/base64 involved).
-    img.src = '/stream.mjpg';
+    // The stream is open only while the camera/session screens show
+    // (rsidStream(true)); on the resting screen it is closed so the idle page
+    // holds no endless connection. Python sets rsidStreamWanted before or
+    // after this script runs.
+    window.rsidStream = function(on) {
+      window.rsidStreamWanted = !!on;
+      if (on) {
+        if (!img.getAttribute('src')) {
+          img.dataset.rsidLastProgress = Date.now();
+          img.src = '/stream.mjpg?t=' + Date.now();
+        }
+      } else {
+        img.removeAttribute('src');
+      }
+    };
     // Watchdog: if the stream stalls (e.g. after a brief Wi-Fi flap wedges
     // the connection), the <img> stops progressing but doesn't fire an error
     // event on its own. Track how long it's been since the browser last
     // reported new bytes ('progress' fires repeatedly while an
     // x-mixed-replace stream is flowing); if too long, force a reconnect by
-    // resetting img.src.
+    // resetting img.src. Only active while the stream is wanted.
     img.dataset.rsidLastProgress = Date.now();
     if (!img.dataset.rsidWatchdogWired) {
       img.dataset.rsidWatchdogWired = '1';
@@ -114,10 +128,14 @@ BRIDGE_SETUP_JS = """
         img.dataset.rsidLastProgress = Date.now();
       });
       img.addEventListener('error', function() {
+        if (!window.rsidStreamWanted) { return; }
         console.log('rsid-camera-img stream error, reconnecting');
-        setTimeout(function() { img.src = '/stream.mjpg?t=' + Date.now(); }, 250);
+        setTimeout(function() {
+          if (window.rsidStreamWanted) { img.src = '/stream.mjpg?t=' + Date.now(); }
+        }, 250);
       });
       setInterval(function() {
+        if (!window.rsidStreamWanted) { return; }
         var last = parseInt(img.dataset.rsidLastProgress || '0', 10);
         if (Date.now() - last > 4000) {
           console.log('rsid-camera-img stream stalled, reconnecting');
@@ -126,6 +144,8 @@ BRIDGE_SETUP_JS = """
         }
       }, 2000);
     }
+    // Start on (as before); the resting screen turns it off. Honour an explicit off.
+    window.rsidStream(window.rsidStreamWanted !== false);
   }
   // Keep the camera-error overlay hidden even if getUserMedia rejects later.
   if (err) {
@@ -224,6 +244,13 @@ class DeviceUI:
     def camera(self):
         self._call("camera")
 
+    def stream(self, on):
+        # Open/close the MJPEG <img>; the flag survives a page that is still loading.
+        flag = "true" if on else "false"
+        self._page.runJavaScript(
+            f"window.rsidStreamWanted={flag};window.rsidStream&&rsidStream({flag})"
+        )
+
     def set_hint_text(self, text):
         self._call("setHintText", text)
 
@@ -303,6 +330,7 @@ class WebSessionView:
         self._page = page
 
     def show_camera(self):
+        self._device_ui.stream(True)
         self._device_ui.camera()
 
     def show_success(self, name):
@@ -323,12 +351,14 @@ class WebSessionView:
         # Preview is paused for the SDK call; the stream serves a neutral
         # placeholder meanwhile. Keep the camera screen (no dedicated
         # "scanning" screen exists yet) so the session view doesn't flicker.
+        self._device_ui.stream(True)
         self._device_ui.camera()
 
     def show_idle(self):
         # The IN/OUT toggle belongs to time_registry only (FR-MODE-06); every
         # other mode rests on the same screen without it. Both states are
         # tap-to-wake aware, so face_only keeps working.
+        self._device_ui.stream(False)  # resting screen: no camera stream
         if config.mode_is_time_registry():
             # index.html ships the control hidden (data-attendance="disabled"),
             # so it has to be switched on explicitly or the screensaver renders

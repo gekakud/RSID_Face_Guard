@@ -45,9 +45,37 @@ log() { echo "$(date '+%F %T') [itsu-kiosk] $*"; }
 session_alive() { [ -z "$LABWC_PID" ] || kill -0 "$LABWC_PID" 2>/dev/null; }
 camera_present() { compgen -G "/dev/ttyACM*" > /dev/null; }
 
+# Memory log (every 5 min) + safety net: the web renderer grows over days on the 2 GB board.
+# Restarts the app when the renderer passes MAX_RENDERER_MB (not in the first 10 min after a start).
+MEMLOG="$HOME/itsu-memlog.txt"
+MAX_RENDERER_MB="${MAX_RENDERER_MB:-900}"
+memwatch() {
+    local n=0 pid rss app avail up
+    while sleep 60; do
+        n=$((n + 1))
+        pid=$(pgrep -f '[m]ain_web.py' | head -1)
+        [ -n "$pid" ] || continue
+        rss=$(ps -eo rss,args | awk '/[Q]tWebEngineProcess.*--type=renderer/ {s+=$1} END {print int(s/1024)}')
+        app=$(ps -o rss= -p "$pid" | awk '{print int($1/1024)}')
+        avail=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
+        up=$(ps -o etimes= -p "$pid" | tr -d ' ')
+        if [ $((n % 5)) -eq 1 ]; then
+            echo "$(date '+%F %T') up=${up}s app=${app}M renderer=${rss}M avail=${avail}M $(vcgencmd measure_temp 2>/dev/null)" >> "$MEMLOG"
+            [ "$(stat -c %s "$MEMLOG")" -gt 1000000 ] && tail -n 2000 "$MEMLOG" > "$MEMLOG.tmp" && mv "$MEMLOG.tmp" "$MEMLOG"
+        fi
+        if [ "${rss:-0}" -gt "$MAX_RENDERER_MB" ] && [ "${up:-0}" -gt 600 ]; then
+            log "renderer ${rss}M > ${MAX_RENDERER_MB}M after ${up}s: restarting the app"
+            echo "$(date '+%F %T') WATCHDOG restart: renderer=${rss}M" >> "$MEMLOG"
+            pkill -TERM -f '[m]ain_web.py'
+        fi
+    done
+}
+
 log "start (labwc pid ${LABWC_PID:-?}, display $DISPLAY)"
 for _ in $(seq 60); do xdpyinfo > /dev/null 2>&1 && break; sleep 1; done
 
+memwatch &
+trap 'kill $! 2>/dev/null' EXIT
 hold=0
 while session_alive; do
     if [ -f "$CAMVIEW" ]; then  # bring-up camera view requested (itsu-camview)
