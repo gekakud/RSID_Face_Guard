@@ -3,7 +3,7 @@
 
 # Install-time fallback only: after pairing, the server's mode overrides it (read once at boot).
 # card_only | card_and_face | face_only | time_registry
-DEVICE_MODE="face_only"
+DEVICE_MODE="card_and_face"
 
 # Gwiot 7941W on UART (/dev/ttyAMA3). Used only in the modes that read cards.
 CARD_READER_BACKEND="gwiot_uart"

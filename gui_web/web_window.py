@@ -488,6 +488,11 @@ class GUIWeb(QMainWindow):
         """Binding finished (marshalled onto the Qt thread by _SignalBridge)."""
         text = message if ok else f"Pairing failed\n{message}"
         self.view.page().runJavaScript(_status_overlay_show_js(text))
+        if ok and self.binding.restart_needed:
+            # Mode changed: restart so the services match it. The next boot
+            # starts remote sync itself, so no post-bind sync here.
+            QTimer.singleShot(int(config.RESTART_DELAY_SEC * 1000), self._restart_app)
+            return
         # Leave a failure up longer -- an installer needs time to read why.
         QTimer.singleShot(3000 if ok else 6000,
                           self.controller.end_init_mode if ok else self.controller.start_init_mode)
@@ -501,6 +506,19 @@ class GUIWeb(QMainWindow):
                 name="post-bind-db-sync",
                 daemon=True,
             ).start()
+
+    def _restart_app(self):
+        """Clean shutdown, then exit with RESTART_EXIT_CODE for the supervisor."""
+        log.info("Restarting to apply the provisioned mode (exit %s)", config.RESTART_EXIT_CODE)
+        # Watchdog: force the exit if the clean shutdown hangs.
+        wd = threading.Timer(6.0, lambda: os._exit(config.RESTART_EXIT_CODE))
+        wd.daemon = True
+        wd.start()
+        try:
+            self.shutdown()
+        except Exception:
+            log.exception("Error during shutdown before restart")
+        os._exit(config.RESTART_EXIT_CODE)
 
     def _on_device_revoked(self):
         """Fail-secure revocation handler (FR-HB-10 / FR-STATE-02), marshalled

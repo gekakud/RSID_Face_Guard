@@ -56,7 +56,7 @@ sequenceDiagram
 ## Things to remember
 - **Auth:** pairing needs none. `users` and `status` use the Bearer token, and the token must belong to the `device_id` in the URL.
 - **Status codes:** only `410` on status triggers a wipe. `401` and `403` are treated as ordinary failures.
-- **Mode changes:** a new `device_mode` applies only after a restart. The screen says "Restart for <mode>".
+- **Mode changes:** a new `device_mode` applies only after a restart. The screen says "Restarting for <mode>" and the app restarts itself after 3 s.
 - **Removing the last user:** an empty list never wipes the terminal. Set that user to `active: false` instead.
 - **Heartbeat interval:** the test server hands out 30 s. The terminal's own fallback is 10 s.
 - **Test server:** `server/README.md` covers running it. Swagger is at `http://localhost:8000/docs`.

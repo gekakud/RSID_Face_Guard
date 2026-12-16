@@ -38,6 +38,8 @@ class BindingManager:
         # thread themselves (both GUIs use their _SignalBridge).
         self._on_revoked_ui = on_revoked
         self.identity: Optional[DeviceIdentity] = None
+        # Set by a bind that changed the mode; the GUI restarts the app on it.
+        self.restart_needed = False
         self._heartbeat: Optional[HeartbeatWorker] = None
         self._binding_lock = threading.Lock()
 
@@ -110,12 +112,13 @@ class BindingManager:
             new_mode = new_identity.device_mode
             if new_mode and new_mode != config.DEVICE_MODE:
                 # The mode is applied at boot (services are built from it), so
-                # say so rather than appearing to run a mode we are not in.
+                # the app restarts itself to pick it up.
                 log.info(
                     "Provisioned mode %s differs from running mode %s -- restart required",
                     new_mode, config.DEVICE_MODE,
                 )
-                on_done(True, f"Device paired\n{door}\nRestart for {new_mode}")
+                self.restart_needed = True
+                on_done(True, f"Device paired\n{door}\nRestarting for {new_mode}")
                 return
 
             message = f"Device paired\n{door}"

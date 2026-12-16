@@ -33,6 +33,8 @@ ExecStart=/home/geka/RSID_Face_Guard/run_service.sh
 
 Restart=always
 RestartSec=5
+# 75 = the app restarts itself after a mode-changing bind
+RestartForceExitStatus=75
 # main_web.py's SIGTERM handler shuts down in ~6s (watchdog force-exit), so a
 # long default stop timeout is pointless.
 TimeoutStopSec=15

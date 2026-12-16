@@ -139,6 +139,11 @@ PREVIEW_LEAD_IN_MS = 700
 INIT_MODE_ENABLED = True
 INIT_MODE_DURATION_SEC = 8.0
 
+# After a bind that changes the device mode the app exits with this code so the
+# supervisor (itsu-kiosk / systemd) starts it again in the new mode.
+RESTART_EXIT_CODE = 75
+RESTART_DELAY_SEC = 3.0
+
 # Installation QRs are unsigned; no device-side provisioning trust store.
 
 # =====================================================

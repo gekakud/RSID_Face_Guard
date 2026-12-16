@@ -62,7 +62,8 @@ while session_alive; do
         (cd "$APP" && exec "$PY" main_web.py)
         rc=$?
         log "app exited rc=$rc after $((SECONDS - t)) s"
-        [ $((SECONDS - t)) -lt 60 ] && hold=120
+        # rc 0 = clean stop (SIGTERM/restart-app.sh), rc 75 = self-restart after a bind: no hold
+        case "$rc" in 0|75) ;; *) [ $((SECONDS - t)) -lt 60 ] && hold=120 ;; esac
     else
         args=(--state "$STANDBY_JS")
         [ -f "$ENABLE" ] && args+=(--exit-on-camera --min-secs "$hold")

@@ -44,6 +44,8 @@ mv ~/.rsid-venv "$APP/.venv"
 python3 $D/apply-profile.py "$APP/config.py" $D/itsu.profile
 cp $D/itsu-kiosk ~/itsu-kiosk/itsu-kiosk
 rm -f ~/.config/itsu-kiosk/gpu
+# the bring-up reader service holds /dev/ttyAMA3, which the app's card reader needs
+sudo systemctl disable --now itsu-rfid-beep 2>/dev/null || true
 # GPU rendering on native Wayland needs this library; apt's proxy setting on the image is dead
 dpkg -s libwayland-egl1 >/dev/null 2>&1 || sudo apt-get -o Acquire::http::Proxy=false -o Acquire::https::Proxy=false install -y libwayland-egl1
 rm -rf /tmp/rsid-stage $D

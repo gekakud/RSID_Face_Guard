@@ -171,7 +171,8 @@ the pair response and the Wi-Fi block in the QR.
 | `time_registry` | IN/OUT attendance. No relay. See [§10](#10-time_registry-mode). |
 
 The terminal applies the mode **at boot**. If a new pairing returns a different
-mode than the one running, the screen says "Restart for <mode>". When the
+mode than the one running, the screen says "Restarting for <mode>" and the app
+restarts itself after 3 s (exit code 75; the supervisor starts it again). When the
 response has no mode, the terminal keeps its own `config.DEVICE_MODE`
 (`face_only`). The reference backend defaults to `card_and_face`.
 

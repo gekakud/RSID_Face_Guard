@@ -24,7 +24,7 @@ The deploy:
 1. Stops the app (removes `~/.config/itsu-kiosk/app-enabled`, kills `main_web.py`).
 2. Deletes `~/RSID_Face_Guard`, **including `device_identity.json` and the user database**. Only `.venv` (the Python environment) is kept.
 3. Unpacks the package and writes `itsu.profile` into `config.py`.
-4. Installs the kiosk script `bringup/kiosk/itsu-kiosk` and, if missing, `libwayland-egl1`.
+4. Installs the kiosk script `bringup/kiosk/itsu-kiosk`, disables the bring-up service `itsu-rfid-beep` (it holds the card reader port `/dev/ttyAMA3`, and the app crashes at start in the card modes while it runs; the buzzer no longer beeps on a card), and installs `libwayland-egl1` if missing.
 5. Restarts the kiosk session. The app starts by itself and the script prints its log lines.
 
 The board is **unpaired after every deploy**. Show the installation QR to the camera within the first 8 seconds after the app starts (`INIT_MODE_DURATION_SEC`). The server must be reachable and the board's clock correct (NTP on; the board has no clock battery).
