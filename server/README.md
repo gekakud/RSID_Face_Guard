@@ -7,10 +7,30 @@ events, and shows it all on a dashboard.
 It is independent of the device application: no PySide6, no `rsid_py`, no GPIO.
 It runs on any plain Linux host.
 
-The contract between the terminal and the backend is in
-[docs/DEVICE_SERVER_API.md](../docs/DEVICE_SERVER_API.md) (short version:
-[docs/API_REFERENCE.md](../docs/API_REFERENCE.md)). This file covers this
-server only.
+The terminal-facing API follows the Id Factory camera API 1.5.4
+(`docs/id_factory_API-Itsu-Integration/01-Manual/camera-api.en.md`): same
+routes, status codes, `{"detail": ...}` errors and rules. This server adds the
+dashboard (QR generation, device list, events, people upload) on top of it, so
+it can stand in for the real Middleware in tests and demos. The older
+`docs/DEVICE_SERVER_API.md` is outdated.
+
+### Behaviour that follows the real API
+
+- **Pairing:** strict MAC and 16-hex serial checks, 413/415/422, `409` with a
+  different text per cause, `429` after 10 failed tries/hour per installation
+  (30/min per IP) or more than 5 repeat pairings/hour. A repeat from the same
+  hardware rotates the token.
+- **Users:** people belong to a **door** (customer/site/door). The list is a full
+  replacement, never `{}` (an inactive `__itsu_empty__` filler is sent), removed
+  people stay 24 h with `active: false`, and `face_only` doors use `F<user_id>`
+  keys. Faceprints are validated on upload (version 9, 515 integers within +-1023).
+- **Heartbeat:** metadata is cut to the documented keys, events are validated
+  and answered with `rejected_count` / `rejected_events` / `dropped_count`
+  (limit 500 per call), a bad JSON body is `400`.
+- **Removal:** a removed device gets `410` on every heartbeat forever and `403`
+  on the user list. It is hidden from the device list once told.
+- **Not implemented:** the Middleware's own customer/service states (suspended or
+  revoked customer).
 
 ## Run it
 
@@ -43,14 +63,22 @@ All optional. Every value has a working default.
 | `EVENTS_LIMIT` | `500` | Event rows kept per device. |
 | `ADMIN_USER` / `ADMIN_PASSWORD` | unset | Both set: HTTP Basic on the dashboard endpoints. Unset: open. |
 | `SEED_DEFAULTS` | `true` | Seed the demo Customer/Site/Door on first start with an empty DB. Tests turn this off. |
-| `USER_STORE_FILE` | `server_user_database.json` | Per-device assigned-users JSON store (relative to `server/`). |
-| `DEFAULT_USER_DB_FILE` | `default_user_database.json` | Flat template every newly paired device is seeded with (relative to `server/`). |
+| `DEFAULT_USER_DB_FILE` | `default_user_database.json` | Demo people given to a door that never had any, when its first device pairs (relative to `server/`). |
+| `SEED_DOOR_USERS` | `true` | Turn the demo seeding above on or off. |
+| `ALLOW_DEV_SERIAL` | `true` | Accept `dev-<name>` serials. The real Middleware rejects them; set `false` to behave like it. |
 
 ## Installation pairing
 
 The dashboard **Add device** page (`/new`) creates an installation and shows an
-unsigned QR. The QR holds `installationId`, `deviceType` and `serverLink`, plus
-`networkProfile` for Wi-Fi. There is no signature, token or expiry.
+unsigned QR shaped like an Id Factory v2 QR: `installationId`, `deviceType`,
+`serverLink`, plus the bookkeeping keys (`fmt`, `v`, `jti`, `iat`, `nbf`, `mw`,
+`mwurl`, `mwkind`, `sc`, `ins`, `mdl`, `detail`, `net`, `sig: null`) and
+`networkProfile` for Wi-Fi. Devices ignore keys they do not know. `sc`, `ins` and
+`mdl` are fixed sample values. There is no signature, token or expiry.
+
+The optional **Board serial** and **MAC** fields add `sn` and `mac` to the QR and
+bind the installation to that hardware: any other board gets `409`. Leave them
+empty and any board may pair.
 
 1. The operator fills the form. `POST /installation` creates a *pending*
    installation and returns the QR.
@@ -76,8 +104,8 @@ serial supports Windows development.
 - **Removed or replaced installation, or different hardware:** `409`.
 - **A new pending installation for known hardware:** the existing hardware row
   is rebound and its older installation is marked `replaced`.
-- **Users:** seeded from the demo template on a new binding. A replay keeps
-  uploaded users.
+- **Users:** a door that never had people is seeded from the demo template on
+  its first pairing. A replay keeps the uploaded people.
 
 ### Customer / site / door
 
@@ -145,7 +173,7 @@ Notes on this server:
 - The pair response adds `device_token`, `heartbeat_interval_sec` and
   `device_mode` to the installation summary. The token is stored only as a
   SHA-256 hash.
-- Users are kept per device in a JSON file (`{device_id: {badge_id: user_data}}`),
+- People are stored per door in SQLite (table `people`); upload with `POST /devices/{id}/users`.
   not in SQL. A new binding is seeded from `default_user_database.json`. This is
   the same for every customer, which is fine for a proof of concept.
 - `metadata` in the status call is free-form and stored as-is. The kiosk sends
@@ -198,11 +226,12 @@ Each device page (`/device/{id}`) shows an event log with a type filter.
 python -m pytest server/tests -q
 ```
 
-59 tests, no hardware needed, in four files: `test_installations.py`
-(installation and pairing rules), `test_server_api.py` (the API through
-`TestClient`), `test_device_binding.py` (a live uvicorn server driven by
-`provisioning/client.py` and `provisioning/binding.py` over real HTTP) and
-`test_events.py` (events are filed, deduplicated, bounded and served back).
+No hardware needed. Files: `test_installations.py` (installation and pairing),
+`test_server_api.py` (the API through `TestClient`), `test_device_binding.py`
+(a live uvicorn server driven by `provisioning/client.py` and `binding.py` over
+real HTTP), `test_events.py` (events), and `test_camera_pairing.py` /
+`test_camera_users_status.py` (the Id Factory contract: limits, filler,
+tombstones, rejected events).
 
 ## Deploying to Render
 
@@ -213,14 +242,16 @@ python -m pytest server/tests -q
 - **Set `PUBLIC_BASE_URL`** to the service's public URL. It is the `serverLink`
   in every QR. If it is wrong, devices scan the code fine and then call nowhere.
 
-The blueprint uses `PUBLIC_BASE_URL=https://rsid-face-guard.onrender.com`,
-`DB_PATH=/var/data/faceguard.db` and
-`USER_STORE_FILE=/var/data/server_user_database.json`.
+The blueprint uses `PUBLIC_BASE_URL=https://rsid-face-guard.onrender.com` and
+`DB_PATH=/var/data/faceguard.db`. `USER_STORE_FILE` is gone: people now live in
+SQLite.
 
-- Before you switch an existing deployment to the persistent user-store path,
-  copy its current assigned-user file there. Do not overwrite an existing
-  persistent store.
-- The SQLite migration is additive and keeps legacy device rows.
+- The SQLite migration is additive (new `people` and `pair_attempts` tables).
+  People from the old JSON user store are **not** migrated: a door that has none
+  is re-seeded from the demo template when its device re-pairs, or upload users
+  again on the device page.
+- Old installations still work, but devices paired before this change keep
+  their token and will see the new list rules on their next sync.
 - Deploy the server before you update the kiosks.
 - Installation IDs only exist on the server that created them. The device uses
   the `serverLink` from its QR.

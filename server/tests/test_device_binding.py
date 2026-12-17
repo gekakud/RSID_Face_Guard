@@ -234,7 +234,7 @@ def test_start_if_bound_resumes_after_restart(device_env):
     """The reboot case: a bound device comes back online with no QR rescan."""
     import requests
 
-    first = binding_mod.BindingManager(metadata_fn=lambda: {"boot": 1})
+    first = binding_mod.BindingManager(metadata_fn=lambda: {"user_count": 1})
     ok, _ = _bind_and_wait(first, _issue_installation(device_env))
     assert ok
     device_id = first.identity.device_id
@@ -244,14 +244,14 @@ def test_start_if_bound_resumes_after_restart(device_env):
     first.shutdown(timeout=15)
 
     # Simulate a restart: brand new manager, same identity file on disk.
-    second = binding_mod.BindingManager(metadata_fn=lambda: {"boot": 2})
+    second = binding_mod.BindingManager(metadata_fn=lambda: {"user_count": 2})
     assert second.start_if_bound() is True
     assert second.identity.device_id == device_id
 
     deadline = time.time() + 10
     while time.time() < deadline:
         device = requests.get(f"{device_env}/devices/{device_id}", timeout=10).json()
-        if device["metadata"].get("boot") == 2:
+        if device["metadata"].get("user_count") == 2:
             break
         time.sleep(0.2)
     else:
@@ -277,7 +277,7 @@ def test_removal_drops_identity_and_notifies_gui(device_env, monkeypatch):
 
     revoked = threading.Event()
     manager = binding_mod.BindingManager(
-        metadata_fn=lambda: {"boot": 1},
+        metadata_fn=lambda: {"user_count": 1},
         on_revoked=lambda: revoked.set(),
     )
     ok, _ = _bind_and_wait(manager, _issue_installation(device_env))

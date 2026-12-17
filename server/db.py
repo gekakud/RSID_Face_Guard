@@ -96,8 +96,36 @@ CREATE TABLE IF NOT EXISTS installations (
   status TEXT NOT NULL DEFAULT 'pending',
   device_id TEXT,
   created_at TEXT NOT NULL,
-  paired_at TEXT
+  paired_at TEXT,
+  hw_serial TEXT,          -- optional hardware binding carried in the QR (sn)
+  hw_mac TEXT              -- optional hardware binding carried in the QR (mac)
 );
+
+-- People allowed through a door. A removed person keeps their row for 24 h
+-- (removed_at set) so terminals learn about the revocation (tombstone).
+CREATE TABLE IF NOT EXISTS people (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_id      TEXT NOT NULL,
+  site_id          TEXT NOT NULL,
+  door_id          TEXT NOT NULL,
+  user_id          INTEGER NOT NULL,
+  name             TEXT,
+  badge            TEXT,
+  permission_level TEXT,
+  faceprints       TEXT NOT NULL,
+  removed_at       TEXT,
+  UNIQUE (customer_id, site_id, door_id, user_id)
+);
+
+-- Pairing attempts, for the rate limits ('fail' or 'repair'). Pruned hourly.
+CREATE TABLE IF NOT EXISTS pair_attempts (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  installation_id TEXT,
+  ip              TEXT,
+  kind            TEXT NOT NULL,
+  at              REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attempts_kind ON pair_attempts(kind, at);
 """
 
 
@@ -163,6 +191,9 @@ def init_db() -> None:
         # deployments (Render) upgrade in place instead of failing on INSERT.
         if "network_profile" not in install_columns:
             conn.execute("ALTER TABLE installations ADD COLUMN network_profile TEXT")
+        for column in ("hw_serial", "hw_mac"):
+            if column not in install_columns:
+                conn.execute(f"ALTER TABLE installations ADD COLUMN {column} TEXT")
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_serial ON devices(serial) WHERE serial IS NOT NULL AND serial != ''")
         conn.commit()
         _seed_defaults(conn)

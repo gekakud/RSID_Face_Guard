@@ -75,7 +75,7 @@ def pair(payload: dict) -> DeviceIdentity:
         raise RegistrationError("Pairing server unreachable or timed out; scan again to recover") from exc
     if not 200 <= response.status_code < 300:
         try:
-            detail = response.json().get("detail", "Pairing refused")
+            detail = response.json().get("detail") or "Pairing refused"
         except (ValueError, AttributeError):
             detail = "Pairing refused"
         raise RegistrationError(f"Pairing failed ({response.status_code}): {detail}")
@@ -87,6 +87,8 @@ def pair(payload: dict) -> DeviceIdentity:
             raise ValueError("Server returned a different installation ID")
         if not isinstance(data.get("device"), str) or not data["device"].strip():
             raise ValueError("Server returned no hardware device ID")
+        if not data.get("device_mode"):
+            log.warning("Pair response has no device_mode -- config.DEVICE_MODE=%s stays in force", config.DEVICE_MODE)
         token = data.get("device_token", "")
         if not isinstance(token, str):
             raise ValueError("Invalid device token in pair response")
@@ -97,6 +99,8 @@ def pair(payload: dict) -> DeviceIdentity:
         interval = int(data.get("heartbeat_interval_sec", config.HEARTBEAT_INTERVAL_SEC))
         if interval <= 0:
             raise ValueError("Invalid heartbeat interval")
+        # Contract: 5..300 s. Clamp rather than reject a usable pairing.
+        interval = min(max(interval, 5), 300)
         return DeviceIdentity(
             device_id=data["device"], device_token=token, server_url=server_url,
             customer_id=str(customer_id), site_id=str(data.get("venue") or ""),

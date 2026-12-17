@@ -39,15 +39,10 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import HTMLResponse
-from fastapi.security import (
-    HTTPAuthorizationCredentials,
-    HTTPBasic,
-    HTTPBasicCredentials,
-    HTTPBearer,
-)
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.templating import Jinja2Templates
 
-from server import config, db, models, timeutil, user_store
+from server import auth, config, db, models, pairing, people, terminal, timeutil
 from server.installations import install_routes
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -67,10 +62,6 @@ app = FastAPI(title="Face Guard Device Dashboard", version="0.1.0", lifespan=lif
 # Helpers
 # =====================================================
 
-def _hash_token(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
 def _json_loads(raw: Optional[str]) -> Dict[str, Any]:
     if not raw:
         return {}
@@ -80,67 +71,6 @@ def _json_loads(raw: Optional[str]) -> Dict[str, Any]:
         return {}
     return parsed if isinstance(parsed, dict) else {}
 
-
-def _client_ip(request: Request) -> Optional[str]:
-    # Render (and any reverse proxy) puts the real client first in X-Forwarded-For.
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else None
-
-
-def _ingest_events(
-    conn: sqlite3.Connection,
-    device_id: str,
-    device_events: Any,
-    received_at: str,
-) -> None:
-    """Store events carried on a heartbeat, idempotently and bounded.
-
-    Each event is keyed by its device-generated event_id, so a heartbeat that
-    was delivered but whose response was lost (and therefore resent by the
-    device) does not create duplicates -- INSERT OR IGNORE drops the repeat.
-    After inserting, the per-device event log is trimmed to EVENTS_LIMIT rows.
-    """
-    if not isinstance(device_events, list) or not device_events:
-        return
-
-    inserted = False
-    for ev in device_events:
-        if not isinstance(ev, dict):
-            continue
-        event_id = ev.get("event_id")
-        event_type = ev.get("type")
-        if not event_id or not event_type:
-            continue
-        ts = ev.get("ts") or received_at
-        # Everything that isn't a reserved key is context "data".
-        data = {k: v for k, v in ev.items() if k not in ("event_id", "ts", "type")}
-        conn.execute(
-            """INSERT OR IGNORE INTO events
-                   (event_id, device_id, ts, received_at, type, data)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (
-                event_id,
-                device_id,
-                ts,
-                received_at,
-                event_type,
-                json.dumps(data, separators=(",", ":")) if data else None,
-            ),
-        )
-        inserted = True
-
-    if inserted:
-        conn.execute(
-            """DELETE FROM events
-                WHERE device_id = ?
-                  AND id NOT IN (
-                      SELECT id FROM events
-                       WHERE device_id = ? ORDER BY id DESC LIMIT ?
-                  )""",
-            (device_id, device_id, config.EVENTS_LIMIT),
-        )
 
 def _device_summary(row: sqlite3.Row) -> models.DeviceSummary:
     """Row -> summary, deriving online/offline rather than storing it."""
@@ -174,7 +104,6 @@ def _device_summary(row: sqlite3.Row) -> models.DeviceSummary:
 # =====================================================
 
 _basic = HTTPBasic(auto_error=False)
-_bearer = HTTPBearer(auto_error=False)
 
 
 def require_admin(credentials: Optional[HTTPBasicCredentials] = Depends(_basic)) -> None:
@@ -198,62 +127,14 @@ def require_admin(credentials: Optional[HTTPBasicCredentials] = Depends(_basic))
         raise unauthorized
 
 
-def device_auth(
-    device_id: str,
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
-    conn: sqlite3.Connection = Depends(db.get_db),
-) -> sqlite3.Row:
-    """Device-side auth for /devices/{id}/status.
-
-    Resolves the bearer token to a device and then checks that device is the one
-    named in the path -- otherwise a valid device could post status on behalf of
-    any other device.
-    """
-    if credentials is None or not credentials.credentials:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing bearer token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    row = conn.execute(
-        "SELECT * FROM devices WHERE token_hash = ?",
-        (_hash_token(credentials.credentials),),
-    ).fetchone()
-
-    if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid device token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    if row["device_id"] != device_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Token does not belong to this device",
-        )
-    return row
-
-
 # =====================================================
 # Provisioning
 # =====================================================
 
-install_routes(app, require_admin, _hash_token)
+pairing.register(app)   # before install_routes: /installation/pair must win over /installation/{id}
+install_routes(app, require_admin)
+terminal.register(app)
 
-@app.get("/devices/{device_id}/users")
-def get_device_users(
-    device_id: str,
-    device: sqlite3.Row = Depends(device_auth),
-):
-    """Return this device's assigned face users, keyed by badge_id.
-
-    Auth via the same bearer device_token as heartbeats (device_auth already
-    checks the token belongs to device_id). Response shape matches the
-    device's local user_database.json exactly, so RemoteUserDataProvider can
-    write it straight into the local cache.
-    """
-    return user_store.get_for_device(device_id)
 
 @app.post("/devices/{device_id}/users", dependencies=[Depends(require_admin)])
 def assign_device_users(
@@ -261,79 +142,21 @@ def assign_device_users(
     body: Dict[str, Any],
     conn: sqlite3.Connection = Depends(db.get_db),
 ):
-    """Dashboard-side: assign/replace this device's whole user_database.json.
+    """Dashboard: replace the people of this device's door (full replacement).
 
-    PoC-level: whole-file replace, no per-user validation beyond "is a dict" --
-    the dashboard's upload UI parses the JSON client-side already.
+    Anyone missing from the upload becomes a 24 h tombstone (active: false).
     """
-    if conn.execute(
-        "SELECT 1 FROM devices WHERE device_id = ?", (device_id,)
-    ).fetchone() is None:
+    row = conn.execute("SELECT * FROM devices WHERE device_id = ?", (device_id,)).fetchone()
+    if row is None:
         raise HTTPException(status_code=404, detail="Unknown device")
-    user_store.set_for_device(device_id, body)
-    return {"ok": True, "device_id": device_id, "user_count": len(body)}
-
-
-@app.post("/devices/{device_id}/status", response_model=models.StatusResponse)
-def post_status(
-    device_id: str,
-    body: models.StatusRequest,
-    request: Request,
-    device: sqlite3.Row = Depends(device_auth),
-    conn: sqlite3.Connection = Depends(db.get_db),
-):
-    """Device heartbeat: refresh last_seen, replace metadata, append history.
-
-    Events piggyback on metadata under the "events" key (see observability/
-    events.py). They are pulled out into the events table and stripped from the
-    stored metadata so the dashboard's "latest metadata" panel stays clean.
-    """
-    # If an operator removed this device, its row is kept as a tombstone so this
-    # heartbeat can be told the device was revoked. Reply 410 Gone (the device
-    # drops its identity on seeing it) and flip the row to revoked_ack so it can
-    # be purged. Don't record the heartbeat.
-    if device["state"] == "suspended":
-        conn.execute(
-            "UPDATE devices SET state = 'revoked_ack' WHERE device_id = ?",
-            (device_id,),
-        )
-        conn.commit()
-        raise HTTPException(status_code=410, detail="Device was removed")
-    if device["state"] == "revoked_ack":
-        # Device somehow beat again before being purged -- keep telling it.
-        raise HTTPException(status_code=410, detail="Device was removed")
-
-    now = timeutil.now_ts()
-
-    metadata = dict(body.metadata)
-    device_events = metadata.pop("events", [])
-    metadata_json = json.dumps(metadata, separators=(",", ":"))
-
-    conn.execute(
-        """UPDATE devices
-              SET last_seen_at = ?, status = ?, metadata = ?, ip_address = ?
-            WHERE device_id = ?""",
-        (now, body.status, metadata_json, _client_ip(request), device_id),
-    )
-    conn.execute(
-        "INSERT INTO status_history (device_id, ts, status, metadata) VALUES (?, ?, ?, ?)",
-        (device_id, now, body.status, metadata_json),
-    )
-    _ingest_events(conn, device_id, device_events, now)
-    # Keep the history bounded -- a device heartbeating every 30s would otherwise
-    # add ~2900 rows a day, forever.
-    conn.execute(
-        """DELETE FROM status_history
-            WHERE device_id = ?
-              AND id NOT IN (
-                  SELECT id FROM status_history
-                   WHERE device_id = ? ORDER BY id DESC LIMIT ?
-              )""",
-        (device_id, device_id, config.STATUS_HISTORY_LIMIT),
-    )
-    conn.commit()
-
-    return models.StatusResponse(ok=True, server_time=now)
+    try:
+        entries = people.parse_upload(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    door = (row["customer_id"], row["site_id"], row["door_id"])
+    with conn:
+        counts = people.replace_door_users(conn, door, entries)
+    return {"ok": True, "device_id": device_id, "user_count": counts["active"], "removed": counts["removed"]}
 
 
 # =====================================================
@@ -465,11 +288,11 @@ def create_door(
     dependencies=[Depends(require_admin)],
 )
 def list_devices(conn: sqlite3.Connection = Depends(db.get_db)):
-    # Sweep out devices that have acknowledged their removal before listing, so
-    # the tombstone disappears once the device has actually dropped its identity.
-    _purge_acknowledged(conn)
+    # Acknowledged removals stay in the DB (the token must keep answering 410
+    # forever) but are hidden from the list.
     rows = conn.execute(
-        "SELECT * FROM devices ORDER BY last_seen_at DESC, registered_at DESC"
+        "SELECT * FROM devices WHERE state != 'revoked_ack' "
+        "ORDER BY last_seen_at DESC, registered_at DESC"
     ).fetchall()
     return [_device_summary(row) for row in rows]
 
@@ -484,8 +307,8 @@ def delete_device(device_id: str, conn: sqlite3.Connection = Depends(db.get_db))
 
     The row is kept as a tombstone rather than hard-deleted, so the device's
     next heartbeat can be answered with 410 and it can drop its own identity.
-    Once the device acknowledges (its heartbeat flips it to revoked_ack) the
-    tombstone is purged on the next device-list load. Idempotent.
+    After the device is told (410) it is hidden from the list, but the row
+    stays so every later heartbeat keeps getting 410. Idempotent.
     """
     row = conn.execute(
         "SELECT state FROM devices WHERE device_id = ?", (device_id,)
@@ -499,28 +322,13 @@ def delete_device(device_id: str, conn: sqlite3.Connection = Depends(db.get_db))
             "UPDATE devices SET state = 'suspended', suspended_at = ? WHERE device_id = ?",
             (timeutil.now_ts(), device_id),
         )
+        conn.execute("UPDATE installations SET status = 'removed' WHERE device_id = ?", (device_id,))
         conn.commit()
         new_state = "suspended"
     else:
         new_state = row["state"]
 
     return models.DeleteDeviceResponse(ok=True, device_id=device_id, state=new_state)
-
-def _purge_acknowledged(conn: sqlite3.Connection) -> None:
-    """Hard-delete devices that have acknowledged removal, and their history."""
-    acked = [
-        r["device_id"]
-        for r in conn.execute(
-            "SELECT device_id FROM devices WHERE state = 'revoked_ack'"
-        ).fetchall()
-    ]
-    if not acked:
-        return
-    for device_id in acked:
-        conn.execute("DELETE FROM status_history WHERE device_id = ?", (device_id,))
-        conn.execute("DELETE FROM events WHERE device_id = ?", (device_id,))
-        conn.execute("DELETE FROM devices WHERE device_id = ?", (device_id,))
-    conn.commit()
 
 @app.get(
     "/devices/{device_id}",

@@ -5,12 +5,16 @@ import io
 import json
 import re
 import secrets
+import time
+import uuid
 
 import qrcode
-from fastapi import Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from fastapi import Depends, HTTPException
+from typing import Optional
 
-from server import config, db, models, timeutil, user_store
+from pydantic import BaseModel, Field, field_validator
+
+from server import config, db, models, timeutil
 
 
 class CreateInstallation(BaseModel):
@@ -25,15 +29,63 @@ class CreateInstallation(BaseModel):
     network_profile: models.NetworkProfile = Field(
         default_factory=models.LocalNetworkProfile
     )
+    # Optional hardware binding, as in Id Factory QRs (sn + mac). When set, only
+    # that board can pair with this installation.
+    sn: Optional[str] = None
+    mac: Optional[str] = None
+
+    @field_validator("sn", mode="before")
+    @classmethod
+    def _check_sn(cls, value):
+        if value in (None, ""):
+            return None
+        value = str(value).strip().lower()
+        if re.fullmatch(r"[0-9a-f]{16}", value) and int(value, 16):
+            return value
+        if config.ALLOW_DEV_SERIAL and re.fullmatch(r"dev-[a-z0-9_-]{1,124}", value):
+            return value
+        raise ValueError("sn must be a 16-digit hex Pi serial")
+
+    @field_validator("mac", mode="before")
+    @classmethod
+    def _check_mac(cls, value):
+        if value in (None, ""):
+            return None
+        raw = re.sub(r"[^0-9A-Fa-f]", "", str(value))
+        if len(raw) != 12:
+            raise ValueError("mac must be 12 hex digits")
+        return ":".join(raw[i:i + 2] for i in range(0, 12, 2)).upper()
 
 
-class PairInstallation(BaseModel):
-    installationId: str = Field(min_length=1, max_length=128)
-    mac: str = Field(pattern=r"^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")
-    serial: str = Field(min_length=1, max_length=128)
+# Fixed example values copied from the Id Factory sample QRs (their inventory ids).
+_SAMPLE_SC, _SAMPLE_INS, _SAMPLE_MODEL = 223, 122, "F455"
 
 
-def _summary(row):
+def build_payload(installation_id, body, profile):
+    """QR content shaped like an Id Factory v2 QR (extra keys are ignored by devices)."""
+    now = int(time.time())
+    link = config.PUBLIC_BASE_URL
+    payload = {
+        "installationId": installation_id, "deviceType": body.deviceType, "serverLink": link,
+        "fmt": "itsu-qr", "v": 2, "jti": str(uuid.uuid4()), "iat": now, "nbf": now,
+        "mw": str(uuid.uuid5(uuid.NAMESPACE_URL, link)), "mwurl": link,
+        "mwkind": "PUBLIC" if link.startswith("https://") else "LOCAL",
+        "sc": _SAMPLE_SC, "ins": _SAMPLE_INS,
+    }
+    if body.sn:
+        payload["sn"] = body.sn
+    if body.mac:
+        payload["mac"] = body.mac.replace(":", "")
+    payload.update({
+        "mdl": _SAMPLE_MODEL,
+        "detail": f"{body.customer_id} / {body.site_id} / {body.door_id}",
+        "net": {"t": "wifi" if profile.get("mode") == "wifi" else "eth", "ip": "dhcp"},
+        "sig": None,
+    })
+    return payload
+
+
+def summary(row):
     return {
         "_id": row["installation_id"], "deviceType": row["device_type"],
         "customer": {"_id": row["customer_id"], "name": row["customer_id"],
@@ -47,7 +99,7 @@ def _summary(row):
     }
 
 
-def install_routes(app, require_admin, hash_token):
+def install_routes(app, require_admin):
     @app.post("/installation", status_code=201, dependencies=[Depends(require_admin)])
     def create_installation(body: CreateInstallation, conn=Depends(db.get_db)):
         installation_id = secrets.token_hex(12)
@@ -56,13 +108,13 @@ def install_routes(app, require_admin, hash_token):
         with conn:
             conn.execute(
                 """INSERT INTO installations
-                (installation_id, customer_id, site_id, door_id, device_type, device_mode, network_profile, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (installation_id, customer_id, site_id, door_id, device_type, device_mode, network_profile,
+                 created_at, hw_serial, hw_mac)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (installation_id, body.customer_id, body.site_id, body.door_id,
-                 body.deviceType, body.device_mode, json.dumps(profile), now),
+                 body.deviceType, body.device_mode, json.dumps(profile), now, body.sn, body.mac),
             )
-        payload = {"installationId": installation_id, "deviceType": body.deviceType,
-                   "serverLink": config.PUBLIC_BASE_URL}
+        payload = build_payload(installation_id, body, profile)
         # Only carry the Wi-Fi block when there is one: a "local" profile is the
         # device-side default, and omitting it keeps the QR smaller to scan.
         if profile.get("mode") == "wifi":
@@ -74,70 +126,11 @@ def install_routes(app, require_admin, hash_token):
 
     @app.get("/installation", dependencies=[Depends(require_admin)])
     def list_installations(conn=Depends(db.get_db)):
-        return [_summary(row) for row in conn.execute("SELECT * FROM installations ORDER BY created_at DESC")]
-
-    @app.post("/installation/pair")
-    def pair_installation(body: PairInstallation, request: Request, conn=Depends(db.get_db)):
-        serial = body.serial.strip().lower()
-        if re.fullmatch(r"[0-9a-f]{1,16}", serial) and int(serial, 16):
-            serial = serial.zfill(16)
-        elif not re.fullmatch(r"dev-[a-z0-9_-]{1,124}", serial):
-            raise HTTPException(422, "serial must be a nonzero Raspberry Pi serial or dev- identifier")
-        mac = body.mac.upper()
-        token = secrets.token_urlsafe(32)
-        now = timeutil.now_ts()
-        with conn:
-            # Serialize contenders before reading; the unique serial index
-            # independently prevents duplicate hardware rows.
-            conn.execute("BEGIN IMMEDIATE")
-            installation = conn.execute("SELECT * FROM installations WHERE installation_id = ?",
-                                        (body.installationId,)).fetchone()
-            if installation is None:
-                raise HTTPException(404, "Installation not found; generate a QR on this server")
-            hardware = conn.execute("SELECT * FROM devices WHERE serial = ?", (serial,)).fetchone()
-            replay = installation["status"] == "paired"
-            if installation["status"] not in ("pending", "paired"):
-                raise HTTPException(409, "Installation is no longer active; generate a new QR")
-            if replay and (hardware is None or hardware["device_id"] != installation["device_id"]
-                           or hardware["mac"] != mac or hardware["state"] != "active"):
-                raise HTTPException(409, "Installation is already paired or device was removed; generate a new QR")
-            device_mode = installation["device_mode"] or models.DEFAULT_DEVICE_MODE
-            device_id = hardware["device_id"] if hardware else secrets.token_hex(12)
-            if not replay:
-                conn.execute("UPDATE installations SET status = 'replaced' WHERE device_id = ? AND status = 'paired'",
-                             (device_id,))
-            conn.execute(
-                """INSERT INTO devices
-                (device_id, name, customer_id, site_id, door_id, device_mode,
-                 token_hash, mac, serial, device_type, registered_at, ip_address)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(device_id) DO UPDATE SET
-                  name=excluded.name, customer_id=excluded.customer_id, site_id=excluded.site_id,
-                  door_id=excluded.door_id, device_mode=excluded.device_mode,
-                  token_hash=excluded.token_hash,
-                  mac=excluded.mac, device_type=excluded.device_type,
-                  registered_at=excluded.registered_at, ip_address=excluded.ip_address,
-                  state='active', suspended_at=NULL, last_seen_at=NULL, status=NULL, metadata=NULL""",
-                (device_id, installation["door_id"], installation["customer_id"],
-                 installation["site_id"], installation["door_id"], device_mode,
-                 hash_token(token), mac, serial, installation["device_type"], now,
-                 request.client.host if request.client else None),
-            )
-            if not replay:
-                # Temporary demo dataset; do not reset uploaded users on replay.
-                user_store.set_for_device(device_id, user_store.load_default_template())
-            conn.execute("UPDATE installations SET status='paired', device_id=?, paired_at=? WHERE installation_id=?",
-                         (device_id, now, body.installationId))
-        result = _summary(conn.execute("SELECT * FROM installations WHERE installation_id=?",
-                                       (body.installationId,)).fetchone())
-        # Render compatibility extensions for the existing users/status API.
-        result.update(device_token=token, heartbeat_interval_sec=config.HEARTBEAT_INTERVAL_SEC,
-                      device_mode=device_mode)
-        return result
+        return [summary(row) for row in conn.execute("SELECT * FROM installations ORDER BY created_at DESC")]
 
     @app.get("/installation/{installation_id}", dependencies=[Depends(require_admin)])
     def get_installation(installation_id: str, conn=Depends(db.get_db)):
         row = conn.execute("SELECT * FROM installations WHERE installation_id=?", (installation_id,)).fetchone()
         if row is None:
             raise HTTPException(404, "Installation not found")
-        return _summary(row)
+        return summary(row)

@@ -24,8 +24,6 @@ services:
         value: "90"
       - key: PUBLIC_BASE_URL
         value: https://rsid-face-guard.onrender.com
-      - key: USER_STORE_FILE
-        value: /var/data/server_user_database.json
       - key: ADMIN_USER
         sync: false
       - key: ADMIN_PASSWORD

@@ -11,7 +11,7 @@ from PIL import Image
 from provisioning import client as device_client, identity as identity_store
 from provisioning.binding import BindingManager
 from qr_scanner import QRScanner
-from server import db, user_store
+from server import db, people, userlist
 
 
 def create(client, door="front"):
@@ -30,7 +30,10 @@ def test_qr_pair_database_status_and_revoke(client):
     png = base64.b64decode(installation["qr_png"].split(",")[1])
     frame = np.array(Image.open(io.BytesIO(png)).convert("RGB"))
     payload = QRScanner().scan(frame)
-    assert payload == {"installationId": installation["_id"], "deviceType": "Genie Door Camera Lite", "serverLink": "http://testserver"}
+    assert payload["installationId"] == installation["_id"]
+    assert payload["deviceType"] == "Genie Door Camera Lite"
+    assert payload["serverLink"] == "http://testserver"
+    assert payload["fmt"] == "itsu-qr" and payload["v"] == 2
     response = pair(client, installation)
     assert response.status_code == 200
     result = response.json()
@@ -39,11 +42,13 @@ def test_qr_pair_database_status_and_revoke(client):
     assert result["device_mode"] == "card_and_face"   # server default
     headers = {"Authorization": "Bearer " + result["device_token"]}
     url = f"/devices/{result['device']}"
-    assert client.get(url + "/users", headers=headers).json() == user_store.load_default_template()
+    users = client.get(url + "/users", headers=headers).json()
+    assert set(users) == set(userlist.load_default_template())   # demo template seeds a new door
     assert client.post(url + "/status", headers=headers, json={"status": "online"}).status_code == 200
     assert client.get(url).json()["serial"] == "000000001234abcd"
     client.delete(url)
     assert client.post(url + "/status", headers=headers, json={"status": "online"}).status_code == 410
+    assert client.post(url + "/status", headers=headers, json={"status": "online"}).status_code == 410  # forever
     assert pair(client, installation).status_code == 409
 
 
@@ -51,11 +56,19 @@ def test_replay_rotates_token_preserves_users_and_rebind_reuses_hardware(client)
     first = create(client)
     original = pair(client, first).json()
     device_id = original["device"]
-    user_store.set_for_device(device_id, {"custom": {"name": "kept"}})
+    door = ("acme", "hq", "front")
+    kept = {"custom": {"user_id": 99, "name": "kept", "faceprints": {
+        "version": 9, "features_type": 0, "flags": 3, "adaptive_descriptor_nomask": [1] * 515}}}
+    conn = db.connect()
+    with conn:
+        people.replace_door_users(conn, door, people.parse_upload(kept))
+    conn.close()
     replay = pair(client, first).json()
     assert replay["device"] == device_id
     assert replay["device_token"] != original["device_token"]
-    assert user_store.get_for_device(device_id) == {"custom": {"name": "kept"}}
+    conn = db.connect()
+    assert "custom" in userlist.build_user_list(conn, door, "card_and_face")
+    conn.close()
     assert client.get(f"/devices/{device_id}/users", headers={"Authorization": "Bearer " + original["device_token"]}).status_code == 401
     second = create(client, "back")
     rebound = pair(client, second).json()

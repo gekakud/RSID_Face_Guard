@@ -54,12 +54,12 @@ def test_status_history_is_capped(client, paired, monkeypatch):
         client.post(
             f"/devices/{creds['device']}/status",
             headers=_headers(creds),
-            json={"status": "online", "metadata": {"n": index}},
+            json={"status": "online", "metadata": {"user_count": index}},
         )
 
     history = client.get(f"/devices/{creds['device']}").json()["history"]
     assert len(history) == 3
-    assert [h["metadata"]["n"] for h in history] == [5, 4, 3]
+    assert [h["metadata"]["user_count"] for h in history] == [5, 4, 3]
 
 
 def test_device_goes_offline_after_timeout(client, paired, monkeypatch):
@@ -157,7 +157,7 @@ def test_suspended_device_heartbeat_gets_410_and_acknowledges(client, paired):
     assert device["state"] == "revoked_ack"
 
 
-def test_acknowledged_device_is_purged_on_next_list(client, paired):
+def test_acknowledged_device_is_hidden_but_keeps_getting_410(client, paired):
     creds = paired()
     client.delete(f"/devices/{creds['device']}")
     # Acknowledge (410) -> revoked_ack.
@@ -166,9 +166,10 @@ def test_acknowledged_device_is_purged_on_next_list(client, paired):
         headers=_headers(creds),
         json={"status": "online"},
     )
-    # Listing sweeps out acknowledged tombstones.
+    # Hidden from the list, but the token keeps answering 410 (never un-removed).
     assert client.get("/devices").json() == []
-    assert client.get(f"/devices/{creds['device']}").status_code == 404
+    again = client.post(f"/devices/{creds['device']}/status", headers=_headers(creds), json={})
+    assert again.status_code == 410
 
 
 def test_active_device_heartbeat_unaffected(client, paired):

@@ -66,13 +66,12 @@ def admin_auth_enabled() -> bool:
 # they assert against empty tables.
 SEED_DEFAULTS = _env_bool("SEED_DEFAULTS", True)
 
-# JSON file (relative to server/) holding per-device face-user records,
-# shaped {device_id: {badge_id: {name, permission_level, faceprints}}}.
-# Simple file-backed store for now; server-side user management is TBD.
-USER_STORE_FILE = os.environ.get("USER_STORE_FILE", "server_user_database.json")
-
-# JSON file (relative to server/) holding the flat {badge_id: user_data}
-# template every new device is seeded with at registration (PoC: this is the
-# only source of "who gets access" until real server-side user management
-# exists). Admin can later replace a specific device's set via the dashboard.
+# People live in the SQLite `people` table, per door (customer/site/door).
+# JSON file (relative to server/) with the flat {badge_id: user_data} template
+# given to a door that has never had people, when its first device pairs.
 DEFAULT_USER_DB_FILE = os.environ.get("DEFAULT_USER_DB_FILE", "default_user_database.json")
+SEED_DOOR_USERS = _env_bool("SEED_DOOR_USERS", True)
+
+# The real Middleware rejects "dev-<name>" serials. Allow them here for
+# development on a PC; set ALLOW_DEV_SERIAL=false to behave like production.
+ALLOW_DEV_SERIAL = _env_bool("ALLOW_DEV_SERIAL", True)
