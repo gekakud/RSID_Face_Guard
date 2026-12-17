@@ -1,0 +1,42 @@
+Itsu Camera Simulator 1.1.2 - how to open it
+===========================================
+
+This folder is a built web application (static files). It must be served over
+http: double-clicking index.html does NOT work, because browsers block ES
+modules and stylesheets loaded from file:// (opaque origin). You will see a
+blank page with CORS errors in the console if you try.
+
+Serve it with any one-line static server, from INSIDE this folder:
+
+  python3 -m http.server 8080
+  npx --yes serve -l 8080 .        (Node.js alternative)
+
+Then open:  http://127.0.0.1:8080/
+
+Chrome, Edge or Safari, on a desktop. Camera access (QR scanning and face
+capture) is granted by the browser only on http://localhost / http://127.0.0.1
+or over https, which is another reason to use the local server above.
+
+Where to configure the Middleware URL: the "Settings" button in the top bar
+opens the configuration panel (server URL, serial, MAC). Language (Espanol /
+English / Hebrew, right-to-left) and light/dark theme are the two controls next
+to it. Section "J. Middleware calls" of the test console logs every call to the
+Middleware with its executable curl and the response it got.
+
+
+Simulador de camara Itsu 1.1.2 - como abrirlo
+=============================================
+
+Esta carpeta es la aplicacion web ya construida (archivos estaticos). Hay que
+servirla por http: abrir index.html con doble clic NO funciona, porque el
+navegador bloquea los modulos y la hoja de estilos cargados desde file://. Desde
+DENTRO de esta carpeta:
+
+  python3 -m http.server 8080
+  npx --yes serve -l 8080 .        (alternativa con Node.js)
+
+y abrir  http://127.0.0.1:8080/
+
+El boton "Configuracion" de la barra superior abre el panel con la URL del
+Middleware, el serial y la MAC. Al lado estan el selector de idioma (es / en /
+he con lectura de derecha a izquierda) y el cambio de tema claro y oscuro.

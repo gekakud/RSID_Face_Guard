@@ -1,0 +1,1 @@
+(function(){let e=null,t=null;self.onmessage=n=>{e&&clearInterval(e),t&&clearInterval(t),e=setInterval(()=>self.postMessage(`pump`),n.data.pumpMs??50),t=setInterval(()=>self.postMessage(`tick`),1e3)}})();

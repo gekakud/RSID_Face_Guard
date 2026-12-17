@@ -1,0 +1,1884 @@
+{
+  "info": {
+    "_postman_id": "818eb589-4b21-4dbe-81e1-0e8cc29f2d08",
+    "name": "Itsu Middleware - Camera API v1.5.4",
+    "description": "Everything a Genie door terminal (RSID Face Guard firmware) calls on the Itsu Middleware: **QR pairing**, **user list download** and **heartbeat with events**. Three routes, and they are the only ones a terminal uses.\n\nGenerated from the signed contract in `docs/api/camera-openapi.json` (`Itsu Middleware - Camera API`, `v1.5.4`), which is the source of truth for paths, bodies and status codes. Reference Swagger: https://itsumw-dash-dev.idfactory.me/ItsuMiddleware/swagger. Integration guide: `docs/camera-api.en.md`.\n\n## Before you start\n\nImport the collection **and** the environment file `camera-api.postman_environment.json` (File > Import, both files at once), then select **Itsu Middleware - Camera API (DEV) - fill in your installation** in the environment selector at the top right.\n\n**Fill in three values first.** They identify YOUR installation and YOUR terminal, so no file can ship them filled in: take them from the QR Id Factory delivered to you and from the terminal you are going to pair. Everything else is already set:\n\n| Variable | Value in DEV | What it is |\n|---|---|---|\n| `baseUrl` | `https://itsumw-dev.idfactory.me` | Base URL of the camera host: the `serverLink` of the QR. The three routes live at the **ROOT** of this host, with no prefix (no `/ItsuMiddleware`). |\n| `installationId` | **fill in** | Installation id carried inside the QR Id Factory delivered to you. It comes from the QR and from nowhere else. |\n| `mac` | **fill in** | MAC of the network interface of YOUR terminal, `xx:xx:xx:xx:xx:xx`. |\n| `serial` | **fill in** | Board serial of YOUR terminal: 16 hex digits, not all zeros. It is the HARDWARE KEY - the same board keeps its `device` id across pairings. |\n| `deviceId` | automatic | Terminal id used in the URL of folders 2 and 3. **Request `1.1` fills it in with whatever the server returns**, so leave the placeholder alone. |\n| `otherMac`, `otherSerial` | example values | Only for request `4.11` (the `409`): hardware that is NOT the one paired to `installationId`. |\n| `deviceToken` | **empty** | Filled in automatically by request `1.1`. It is a credential and it is never written to a file. |\n\nThis is a TEST environment: nothing behind these routes is production data. An installation only exists on the server that issued its QR, so `baseUrl` and the QR have to match - the `serverLink` inside your QR is already the right value (otherwise you get the `404` of request `4.5`).\n\nOne thing to know before you run `1.1` more than once: **each accepted pairing issues a new token that voids the previous one**, up to 5 times per hour from the same `serial` and `mac`. That is exactly what the contract says it does; just be aware that whatever is holding the older token starts getting `401` on its heartbeats until it pairs again. Use an installation of your own, never one you did not receive: pairing takes it over.\n\n## The order to follow\n\n1. **Folder 1 - Pair.** Run `1.1`. It returns the `device_token` and the test script stores it for you.\n2. **Folder 2 - User list.** Run `2.1`. It already authenticates with the stored token.\n3. **Folder 3 - Heartbeat.** Run `3.1`, then `3.2` to see that resending the same `event_id` is safe, then `3.3` to see what the answer reports when an event cannot be read.\n4. **Folder 4 - Error cases.** `4.1` to `4.10` need no credentials and change nothing, so you can run them before you have an installation at all.\n\nFolders 1 to 3 in order are exactly the life cycle of a camera. \"Run collection\" on folders 1, 2 and 3 walks it end to end.\n\n## The device token is handed out once\n\n`POST /installation/pair` is the ONLY place the token appears. The server keeps just its **SHA-256 hash** and compares in constant time, so **it cannot be read back from any endpoint**. Lose it and the only way to get another one is to pair again.\n\nBecause of that, the token is never copied by hand here: the test script of request `1.1` reads `device_token` from the response and writes it into the `deviceToken` variable (and `device` into `deviceId`), which every request in folders 2 and 3 already references through the collection-level Bearer auth. Pairing again issues a NEW token and the previous one stops working immediately.\n\nTreat the token as the credential of the door: store it with permissions no wider than `0600` and never log it.\n\n## Status codes\n\n| Code | `/installation/pair` | `/devices/{id}/users` | `/devices/{id}/status` |\n|---|---|---|---|\n| 200 | Paired, token issued | Full list of the door | State stored, and every event the answer does not report back (`rejected_count`, `rejected_events`, `dropped_count`: see request `3.1`) |\n| 400 | - | - | Body is not a JSON object |\n| 401 | - (no auth on this route) | No usable bearer token | No usable bearer token |\n| 403 | - | Not your terminal / removed / revoked | Not your terminal |\n| 404 | Installation not on this server | - | - |\n| 405 | Only POST | Only GET | Only POST |\n| 409 | Cannot be paired by this terminal | - | - |\n| 410 | - | **never** | **Terminal removed: wipe** |\n| 413 | Body over 2048 bytes | - | Body over 2 MiB |\n| 415 | Not `application/json` | - | - |\n| 422 | A field failed validation | - | - |\n| 429 | Too many attempts | - | - |\n| 500 | Nothing stored; scan again | Keep the list, retry | Events stay buffered |\n| 503 | Key unavailable or timeout | **Never a partial list**; keep yours | Events stay buffered |\n\nThree of them have no request in folder 4 because provoking them on purpose is not useful:\n- **413** - send a body over the limit (2048 bytes on pairing, 2 MiB on the heartbeat). The fix is to send fewer events per call.\n- **429** - on pairing only. Either the failure rate limit was hit (30 failures per minute per source IP, 10 per hour per installation) or the installation was re-paired more than 5 times in the last hour. Wait and scan again; do not retry in a loop.\n- **500 / 503** - server side. A `503` on pairing or on the user list means the customer encryption key is not available (level not chosen, locked server, rotation in progress) or a read timed out. Nothing was lost: keep what you have and retry.\n\n## Conventions\n\n- Timestamps are UTC, exactly `YYYY-MM-DDTHH:MM:SSZ` - no offset, no fractional seconds.\n- Every error body is `{\"detail\":\"...\"}` with `application/json`, including the ones produced by routing (404, 405) and by the size limit (413).\n- Every response carries `Cache-Control: no-store`.\n- Redirects are never used: the terminal must not follow them on pairing.\n- The terminal decides access on its own, from the list it downloaded. A failed call never opens or closes a door by itself.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{deviceToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "1. Pair the terminal",
+      "description": "Binds one terminal to one installation and hands out its **device token**. No `Authorization` header: the `installationId` printed in the QR is the credential.\n\nRun this request first. Its test script stores `device_token` and `device` for you, so you never copy the token by hand.\n\nA repeat call from the SAME hardware (same `serial` and same `mac`) is accepted up to 5 times per hour and each accepted repeat issues a NEW token that voids the previous one. From different hardware the answer is `409`.",
+      "item": [
+        {
+          "name": "1.1 Pair (200) - stores the device token",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"installationId\": \"{{installationId}}\",\n  \"mac\": \"{{mac}}\",\n  \"serial\": \"{{serial}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/installation/pair",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "installation",
+                "pair"
+              ]
+            },
+            "description": "Pairs `installationId` with the hardware identified by `serial` and `mac`.\n\n**The token is handed out exactly once.** The server keeps only its SHA-256 hash, so it cannot be read back from any endpoint: if you lose it, the only way to get another one is to pair again. The test script of this request saves it into the `deviceToken` variable (and into `deviceId`), which every request in folders 2 and 3 already uses.\n\nWith the DEV environment selected the three fields are already filled in, so you can send this request as it is. On any other server replace them with:\n- `installationId` - from the QR shown by the installer wizard.\n- `mac` - the MAC of the terminal network interface, `xx:xx:xx:xx:xx:xx`.\n- `serial` - the board serial, 16 hex digits, not all zeros.\n\nOther codes on this path: 404, 405, 409, 413, 415, 422, 429, 500, 503. Each one has its own request in folder 4."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "",
+                  "var body = pm.response.json();",
+                  "",
+                  "pm.test(\"status is \\\"paired\\\"\", function () { pm.expect(body.status).to.eql(\"paired\"); });",
+                  "pm.test(\"the installation echoed back is the one we sent\", function () {",
+                  "    pm.expect(body._id).to.eql(pm.variables.get(\"installationId\"));",
+                  "});",
+                  "pm.test(\"device is 24 lower-case hex characters\", function () {",
+                  "    pm.expect(body.device).to.match(/^[0-9a-f]{24}$/);",
+                  "});",
+                  "pm.test(\"device_token is 43 base64url characters\", function () {",
+                  "    pm.expect(body.device_token).to.match(/^[A-Za-z0-9_-]{43}$/);",
+                  "});",
+                  "pm.test(\"heartbeat_interval_sec is between 5 and 300\", function () {",
+                  "    pm.expect(body.heartbeat_interval_sec).to.be.within(5, 300);",
+                  "});",
+                  "",
+                  "// The token is handed out ONLY here: the server stores just its SHA-256 hash.",
+                  "// Save it where the other requests read it from, so nothing is copied by hand.",
+                  "function remember(key, value) {",
+                  "    pm.collectionVariables.set(key, value);",
+                  "    if (pm.environment.has(key)) { pm.environment.set(key, value); }",
+                  "}",
+                  "remember(\"deviceToken\", body.device_token);",
+                  "remember(\"deviceId\", body.device);",
+                  "remember(\"heartbeatIntervalSec\", String(body.heartbeat_interval_sec));",
+                  "",
+                  "console.log(\"Paired. deviceId = \" + body.device + \" ; deviceToken stored (not printed).\");"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 Paired",
+              "originalRequest": {
+                "method": "POST",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"installationId\": \"{{installationId}}\",\n  \"mac\": \"{{mac}}\",\n  \"serial\": \"{{serial}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/installation/pair",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "installation",
+                    "pair"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"_id\": \"16e467fae6e2692c8255c33a\",\n  \"status\": \"paired\",\n  \"deviceType\": \"Genie Door Camera Lite\",\n  \"customer\": {\n    \"_id\": \"acme\",\n    \"name\": \"Acme\",\n    \"serverType\": \"local\",\n    \"serverLink\": \"https://192.168.0.1:8443\"\n  },\n  \"venue\": \"sede-norte\",\n  \"gate\": {\n    \"_id\": \"puerta-1\",\n    \"name\": \"Puerta 1\",\n    \"status\": true\n  },\n  \"device\": \"3f9a2c7e5b184d6fa91c7e2b\",\n  \"device_mode\": \"card_and_face\",\n  \"network_profile\": {\n    \"mode\": \"local\"\n  },\n  \"timeStamp\": \"2026-12-15T15:02:00Z\",\n  \"device_token\": \"EXAMPLE_device_token_do_not_use_00000000000\",\n  \"heartbeat_interval_sec\": 30\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Download the user list",
+      "description": "Full list of the people allowed through THIS terminal's door, with their faceprints. The firmware calls it once right after pairing and then every 60 s.\n\n**It is a full replacement set.** A usable `200` replaces the local list and anybody missing from it loses access, so the server never returns a partial list: when it cannot build the complete one it answers `503` and the terminal keeps what it has.",
+      "item": [
+        {
+          "name": "2.1 Get the user list (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/devices/{{deviceId}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "devices",
+                "{{deviceId}}",
+                "users"
+              ]
+            },
+            "description": "Returns a JSON object keyed by the card/badge id as the reader reads it, one record per person.\n\nKeys you will see:\n- Card modes: the badge id (`\"2325780402\"`). A person with no badge id is left out.\n- `face_only` mode: the synthetic key `F<user_id>` (`\"F1\"`), because there is no reader.\n- Empty door: the server never answers `{}`. It sends one inactive filler record keyed `__itsu_empty__`, with `user_id` `-1` and a descriptor of 515 ZEROS. Store it like any other inactive user: it can never open a door and it is skipped in the 1:N search.\n\n**The faceprint, the part that matters:** `adaptive_descriptor_nomask` is always exactly **515 integers** - 512 features plus the service tail **`[2, 0, 0]`** (index 512 `VecFlagValidWithoutMask`, 513 the norm, 514 spare) - every value within +-1023, and `version` is always **9** (`RSID_FACEPRINTS_VERSION`). Pass it to the SDK unchanged: do not round, reorder or convert the numbers. The server validates every record before serving it, so a list that is served is always well formed. The three saved examples of this request show the three shapes; the test script checks the 515/version 9/tail rule on whatever the server returns.\n\nPeople removed from the door stay as `active: false` for 24 h (tombstone), so the terminal learns about the revocation even if it missed a sync. After that window they disappear.\n\n`410` is never answered here: a removed terminal keeps getting its list until its next heartbeat, which is where the removal is told.\n\nOther codes on this path: 401, 403, 405, 500, 503 (folder 4)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "",
+                  "var list = pm.response.json();",
+                  "",
+                  "pm.test(\"the list is never empty\", function () {",
+                  "    pm.expect(Object.keys(list).length).to.be.above(0);",
+                  "});",
+                  "",
+                  "// The rule to build the integration on: 515 integers, version 9, tail [2, 0, 0].",
+                  "// The filler record of an empty door (__itsu_empty__) is 515 zeros, so its tail is [0, 0, 0].",
+                  "pm.test(\"every faceprint is 515 integers, version 9, tail [2, 0, 0]\", function () {",
+                  "    Object.keys(list).forEach(function (key) {",
+                  "        var fp = list[key].faceprints;",
+                  "        pm.expect(fp.version, key + \" version\").to.eql(9);",
+                  "        pm.expect(fp.adaptive_descriptor_nomask.length, key + \" length\").to.eql(515);",
+                  "        if (key !== \"__itsu_empty__\") {",
+                  "            pm.expect(fp.adaptive_descriptor_nomask.slice(512), key + \" tail\").to.eql([2, 0, 0]);",
+                  "        }",
+                  "        fp.adaptive_descriptor_nomask.forEach(function (v) {",
+                  "            pm.expect(Number.isInteger(v), key + \" value \" + v + \" is an integer\").to.be.true;",
+                  "            pm.expect(v, key + \" value range\").to.be.within(-1023, 1023);",
+                  "        });",
+                  "    });",
+                  "});",
+                  "",
+                  "pm.test(\"every record carries the five required fields\", function () {",
+                  "    Object.keys(list).forEach(function (key) {",
+                  "        pm.expect(list[key]).to.include.keys(\"user_id\", \"name\", \"active\", \"permission_level\", \"faceprints\");",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 Card mode - one active user and one tombstone",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/devices/3f9a2c7e5b184d6fa91c7e2b/users",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "devices",
+                    "3f9a2c7e5b184d6fa91c7e2b",
+                    "users"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"2325780402\": {\n    \"user_id\": 1,\n    \"name\": \"Emma Stone\",\n    \"active\": true,\n    \"permission_level\": \"User\",\n    \"faceprints\": {\n      \"version\": 9,\n      \"features_type\": 0,\n      \"flags\": 3,\n      \"adaptive_descriptor_nomask\": [\n        519, 253, -85, -850, 679, 935, 517, -164, -59, 490, -915, -995, 705, -38, -332, -656,\n        -306, 799, 154, -229, -307, -582, -81, 717, 783, -146, -646, -355, 362, -359, -961, 541,\n        593, 150, 233, -393, -716, 698, 175, -489, -264, 970, 183, 92, -867, -284, -358, -587,\n        -784, 56, -31, 251, 936, 991, -188, 546, 88, -82, -517, -238, 981, 26, -39, -280,\n        -392, 278, 108, -914, 478, 801, -44, 1000, 113, -746, -566, 267, -637, 847, 316, 371,\n        32, -878, 801, 28, 880, -703, 756, -411, -277, 324, 842, -229, 245, -659, -737, 26,\n        -379, 82, 59, -295, 489, 960, -173, -866, 974, -311, -436, -361, 104, 288, 269, -349,\n        930, 68, 412, 259, -331, -263, 981, 928, 409, -143, -696, 859, 762, 223, -71, 991,\n        236, 163, -811, -389, -729, 1, 384, -889, -213, -419, -159, 472, -330, 225, 770, 941,\n        302, -20, -745, 173, -895, 701, -640, -403, 457, 491, -417, 248, 653, 306, -537, 234,\n        685, 228, -702, -878, 485, -49, 812, 120, -219, -564, 175, -970, 88, -99, -368, -121,\n        261, -865, 469, -865, 606, -339, -508, 981, -171, -787, 876, -629, -292, 437, 86, -402,\n        -189, -914, 775, 731, -788, -111, 939, -577, -291, 909, -934, -118, 960, -293, -593, 413,\n        479, 1013, -349, 724, -923, -644, -521, 366, 155, 302, 991, -198, -619, 563, 575, -999,\n        177, 795, 554, 924, 395, 50, -806, 559, -24, 664, -248, -454, -554, -857, -812, 488,\n        252, 11, -833, 465, -745, -440, 111, -692, 627, 996, 404, -858, 741, -277, 348, 543,\n        -145, 317, 301, 407, 406, -234, 771, -1000, 615, 617, -33, 806, 520, 902, 753, 211,\n        538, -137, -17, 154, -636, -830, 771, -524, 67, -306, 243, -784, 373, 178, -555, 302,\n        634, -73, 282, 9, -689, -466, -761, 586, -775, -264, 129, 435, 582, 639, 376, -176,\n        -142, -685, -391, -341, -706, 268, -570, 643, 992, 30, 222, -76, 632, -825, 619, 630,\n        -175, 989, -653, 698, 901, 984, -978, -998, -841, 186, -749, -578, -263, -730, -921, -302,\n        454, 311, 288, -1021, 587, -41, 845, 646, -598, 659, 704, -741, -615, -773, -946, -86,\n        495, -122, -963, -541, 395, 774, -934, 338, -698, -846, -962, 935, -237, 885, 557, 329,\n        77, -195, 812, 299, 315, 582, 174, -499, -897, -665, 635, -576, 262, -111, 819, 765,\n        -812, 270, -519, -443, 812, 801, 981, 585, 183, -944, -224, 78, -4, 514, 960, 292,\n        204, -3, 609, -226, -737, -508, -641, -597, -584, -948, -394, 708, 359, -173, 334, -229,\n        248, 845, -585, 295, 690, 14, 892, -48, -80, -625, 358, 280, -605, 463, -877, 339,\n        -136, 145, -254, -160, -133, -713, 974, 620, -714, -128, -113, -565, 492, 908, 858, -197,\n        -546, -607, 242, -951, 238, 567, -351, 823, 331, 743, 306, 997, 627, 104, 671, -691,\n        -233, 659, 983, 1006, 101, -368, 57, -534, -682, 957, 308, 246, -953, 5, 131, -244,\n        383, 984, -78, -534, -728, -375, 789, -435, 804, 848, -218, -233, -161, -47, -426, 253,\n        219, -997, -476, -175, -413, -718, 467, 560, -270, 569, 324, -281, 158, -764, 644, 699,\n        2, 0, 0\n      ]\n    }\n  },\n  \"1180422935\": {\n    \"user_id\": 2,\n    \"name\": \"Nikola Tesla\",\n    \"active\": false,\n    \"permission_level\": \"User\",\n    \"faceprints\": {\n      \"version\": 9,\n      \"features_type\": 0,\n      \"flags\": 3,\n      \"adaptive_descriptor_nomask\": [\n        877, 962, -817, -949, -480, -523, 584, 272, -619, -1022, -428, 992, -552, -549, 853, -462,\n        788, -282, -807, -255, -959, -556, 101, 1018, -341, 889, 403, -216, 361, -702, -946, 303,\n        -321, -121, -199, 263, 612, -891, 291, 345, 692, -903, 996, -983, 950, 754, -258, -680,\n        567, -365, -804, -926, -628, -269, -827, -530, -372, -531, -920, -632, 539, 16, 784, 87,\n        -533, 386, 409, 223, -540, 774, 234, -820, 184, -941, 551, -835, 528, -54, 673, -224,\n        243, -934, -459, -492, 188, 431, 670, 329, 870, 943, -475, 1021, 834, 344, -974, -18,\n        782, 921, 603, -676, 657, 230, 87, 259, -407, 402, -719, 75, 380, 499, -863, -954,\n        -339, -421, -355, 984, 260, -595, 1004, -541, 313, -244, 538, 882, -331, -283, 324, 752,\n        727, 47, -400, -893, -796, -490, -856, 24, -760, 700, -118, -512, -753, -131, 469, 519,\n        -693, 824, 571, 512, -992, 810, 300, 24, -363, 706, 532, 332, 201, -242, 623, 217,\n        -919, 542, 321, 220, 975, 774, 404, 164, 89, -308, 572, 381, 600, -265, -613, 533,\n        311, 530, 953, 339, 568, 718, 345, 191, -910, 526, -413, -138, 79, 160, -441, -606,\n        358, -819, -836, 371, 199, 172, 351, -577, -348, -697, -804, 748, 369, -140, 465, 689,\n        334, 650, -950, -235, -497, -564, 495, -713, -417, 182, -555, -935, -349, 747, 499, 446,\n        -525, -998, 334, 466, -61, 112, -830, -253, 178, -466, -659, -261, -781, 130, -299, -368,\n        -259, -829, 919, -746, -817, -553, -271, -178, 604, 763, -595, 730, -108, -573, 263, 554,\n        186, -923, -542, 515, -198, -947, 767, 139, 449, 509, 132, -309, 486, 567, 899, -792,\n        -477, 345, -47, 406, -458, -734, 726, -663, 237, -613, 449, 615, 375, 377, -606, 97,\n        728, 653, -24, -376, 26, -338, 460, 746, -105, 444, 297, 16, -19, -730, -716, 374,\n        -731, 369, -609, -154, -912, -427, -356, 600, -741, -555, -930, -278, -730, -290, 102, 599,\n        -8, 1020, 845, 113, -544, 646, -661, 832, 636, -282, 239, -792, 280, 599, -52, -908,\n        -788, -341, 51, -565, -965, -853, 452, -648, -917, 370, -435, 199, -528, -188, 109, 647,\n        -447, -376, 636, -695, -391, 838, 151, 801, -715, 897, -35, -1019, 505, 862, -604, 663,\n        219, 807, 313, 142, -828, 975, 580, 673, -290, -342, -291, -791, 430, -905, 848, -18,\n        -433, 158, -412, -239, 610, -803, -878, 170, -764, 524, -893, 135, 423, 594, -101, -739,\n        -296, 393, 223, -3, -59, -9, -864, 559, -260, -955, 988, -835, 178, 202, -722, -513,\n        847, 275, -399, -941, -888, 958, 269, -399, 432, -634, 1003, 546, 441, 447, -752, 440,\n        -189, -787, -563, 220, 367, -560, 980, 248, 455, 382, 402, -477, -554, -236, 167, -840,\n        741, -175, 142, 29, 613, -807, -941, 913, -640, 368, 422, -780, -446, -843, 984, 680,\n        -761, 248, -713, -908, 125, 653, 345, 83, -314, -482, 723, 908, -408, 668, -296, 141,\n        -718, 819, 301, 503, 1006, -607, 789, 927, -717, 461, -66, 429, -551, -311, 84, -350,\n        -633, 458, 707, 144, -483, 988, -725, -484, 2, 605, 233, 992, 578, -193, -163, 635,\n        2, 0, 0\n      ]\n    }\n  }\n}"
+            },
+            {
+              "name": "200 face_only mode - the key is F<user_id>",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/devices/3f9a2c7e5b184d6fa91c7e2b/users",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "devices",
+                    "3f9a2c7e5b184d6fa91c7e2b",
+                    "users"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"F1\": {\n    \"user_id\": 1,\n    \"name\": \"Emma Stone\",\n    \"active\": true,\n    \"permission_level\": \"User\",\n    \"faceprints\": {\n      \"version\": 9,\n      \"features_type\": 0,\n      \"flags\": 3,\n      \"adaptive_descriptor_nomask\": [\n        519, 253, -85, -850, 679, 935, 517, -164, -59, 490, -915, -995, 705, -38, -332, -656,\n        -306, 799, 154, -229, -307, -582, -81, 717, 783, -146, -646, -355, 362, -359, -961, 541,\n        593, 150, 233, -393, -716, 698, 175, -489, -264, 970, 183, 92, -867, -284, -358, -587,\n        -784, 56, -31, 251, 936, 991, -188, 546, 88, -82, -517, -238, 981, 26, -39, -280,\n        -392, 278, 108, -914, 478, 801, -44, 1000, 113, -746, -566, 267, -637, 847, 316, 371,\n        32, -878, 801, 28, 880, -703, 756, -411, -277, 324, 842, -229, 245, -659, -737, 26,\n        -379, 82, 59, -295, 489, 960, -173, -866, 974, -311, -436, -361, 104, 288, 269, -349,\n        930, 68, 412, 259, -331, -263, 981, 928, 409, -143, -696, 859, 762, 223, -71, 991,\n        236, 163, -811, -389, -729, 1, 384, -889, -213, -419, -159, 472, -330, 225, 770, 941,\n        302, -20, -745, 173, -895, 701, -640, -403, 457, 491, -417, 248, 653, 306, -537, 234,\n        685, 228, -702, -878, 485, -49, 812, 120, -219, -564, 175, -970, 88, -99, -368, -121,\n        261, -865, 469, -865, 606, -339, -508, 981, -171, -787, 876, -629, -292, 437, 86, -402,\n        -189, -914, 775, 731, -788, -111, 939, -577, -291, 909, -934, -118, 960, -293, -593, 413,\n        479, 1013, -349, 724, -923, -644, -521, 366, 155, 302, 991, -198, -619, 563, 575, -999,\n        177, 795, 554, 924, 395, 50, -806, 559, -24, 664, -248, -454, -554, -857, -812, 488,\n        252, 11, -833, 465, -745, -440, 111, -692, 627, 996, 404, -858, 741, -277, 348, 543,\n        -145, 317, 301, 407, 406, -234, 771, -1000, 615, 617, -33, 806, 520, 902, 753, 211,\n        538, -137, -17, 154, -636, -830, 771, -524, 67, -306, 243, -784, 373, 178, -555, 302,\n        634, -73, 282, 9, -689, -466, -761, 586, -775, -264, 129, 435, 582, 639, 376, -176,\n        -142, -685, -391, -341, -706, 268, -570, 643, 992, 30, 222, -76, 632, -825, 619, 630,\n        -175, 989, -653, 698, 901, 984, -978, -998, -841, 186, -749, -578, -263, -730, -921, -302,\n        454, 311, 288, -1021, 587, -41, 845, 646, -598, 659, 704, -741, -615, -773, -946, -86,\n        495, -122, -963, -541, 395, 774, -934, 338, -698, -846, -962, 935, -237, 885, 557, 329,\n        77, -195, 812, 299, 315, 582, 174, -499, -897, -665, 635, -576, 262, -111, 819, 765,\n        -812, 270, -519, -443, 812, 801, 981, 585, 183, -944, -224, 78, -4, 514, 960, 292,\n        204, -3, 609, -226, -737, -508, -641, -597, -584, -948, -394, 708, 359, -173, 334, -229,\n        248, 845, -585, 295, 690, 14, 892, -48, -80, -625, 358, 280, -605, 463, -877, 339,\n        -136, 145, -254, -160, -133, -713, 974, 620, -714, -128, -113, -565, 492, 908, 858, -197,\n        -546, -607, 242, -951, 238, 567, -351, 823, 331, 743, 306, 997, 627, 104, 671, -691,\n        -233, 659, 983, 1006, 101, -368, 57, -534, -682, 957, 308, 246, -953, 5, 131, -244,\n        383, 984, -78, -534, -728, -375, 789, -435, 804, 848, -218, -233, -161, -47, -426, 253,\n        219, -997, -476, -175, -413, -718, 467, 560, -270, 569, 324, -281, 158, -764, 644, 699,\n        2, 0, 0\n      ]\n    }\n  }\n}"
+            },
+            {
+              "name": "200 Empty door - the __itsu_empty__ filler, 515 zeros",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/devices/3f9a2c7e5b184d6fa91c7e2b/users",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "devices",
+                    "3f9a2c7e5b184d6fa91c7e2b",
+                    "users"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"__itsu_empty__\": {\n    \"user_id\": -1,\n    \"name\": \"\",\n    \"active\": false,\n    \"permission_level\": \"User\",\n    \"faceprints\": {\n      \"version\": 9,\n      \"features_type\": 0,\n      \"flags\": 3,\n      \"adaptive_descriptor_nomask\": [\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,\n        0, 0, 0\n      ]\n    }\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Heartbeat",
+      "description": "Sent every `heartbeat_interval_sec` seconds (the value returned by the pair response, between 5 and 300). It reports the terminal state, delivers the queued events and is where a removal is learned.\n\n**Events are stored before the answer.** A `200` means every event in the array is persisted, so the terminal may delete them. Repeated `event_id`s are ignored, which makes a resend after a lost response safe. Any other answer keeps them buffered.\n\n**A `200` is not a blanket \"all stored\".** Since `v1.5.4` the answer carries `rejected_count` and `rejected_events` when some event could not be read, and `dropped_count` when well-formed events did not fit in the limits of the call. The three are LEFT OUT when there is nothing to report, so a healthy heartbeat answers exactly `{\"ok\":true,\"server_time\":\"...\"}` as it always did. Request `3.1` documents them and `3.3` shows them in a real answer.",
+      "item": [
+        {
+          "name": "3.1 Heartbeat with one event (200)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"online\",\n  \"metadata\": {\n    \"app_version\": \"face-guard\",\n    \"device_type\": \"F455\",\n    \"serial_port\": \"/dev/ttyACM0\",\n    \"user_count\": 42,\n    \"camera_available\": true,\n    \"relay_available\": true,\n    \"session_active\": false,\n    \"init_mode_active\": false,\n    \"auth_in_progress\": false,\n    \"storage\": {\n      \"path\": \"/\",\n      \"total_mb\": 29820,\n      \"used_mb\": 17540,\n      \"free_mb\": 12280,\n      \"free_pct\": 41.2,\n      \"low\": false\n    },\n    \"events\": [\n      {\n        \"event_id\": \"{{eventId}}\",\n        \"type\": \"access_granted\",\n        \"ts\": \"{{eventTs}}\",\n        \"user_id\": 1,\n        \"method\": \"card\"\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/devices/{{deviceId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "devices",
+                "{{deviceId}}",
+                "status"
+              ]
+            },
+            "description": "Reports the state and delivers the queued events. The pre-request script generates a new `event_id` (UUID) and a `ts` in the exact format the contract asks for: UTC `YYYY-MM-DDTHH:MM:SSZ`, no offset, no fractional seconds.\n\nThe body is read with tolerance, because a non-2xx makes the terminal retry the whole batch: an unknown `status`, a missing `metadata`, an unknown key or an event without `event_id` or `type` is dropped in silence and the answer is still `200`. Only broken JSON (`400`) or a body over 2 MiB (`413`) is rejected. Per call the server keeps at most 500 events.\n\nWhile the customer service is suspended or revoked the answer is still `200`, but the events are NOT processed - a suspension never makes the terminal pile up its buffer.\n\nOther codes on this path: 400, 401, 403, 405, 410, 413, 500, 503 (folder 4).\n\n## What the `200` reports back: `rejected_count`, `rejected_events`, `dropped_count`\n\nSince `v1.5.4` the answer says WHICH events were not stored instead of discarding them in silence. **All three properties are LEFT OUT when there is nothing to report**, so a heartbeat whose events were all stored answers exactly `{\"ok\":true,\"server_time\":\"...\"}`, byte for byte what it answered before: that is the saved example of this request.\n\n| Property | When it appears | What it means |\n|---|---|---|\n| `rejected_count` | at least one event could not be read | How many events of THIS call were NOT stored. It counts all of them, while `rejected_events` carries at most 20 samples. |\n| `rejected_events` | same | One entry per rejected event: `index` (position inside `metadata.events`, counted from 0), `event_id` as it arrived (left out when it was absent or was not a JSON string) and `reason` - `EVENT_ID_INVALID` (missing, not a string or not a UUID), `TYPE_INVALID` (missing, not a string, empty or over 64 characters) or `NOT_AN_OBJECT` (the array entry is not a JSON object). More reasons may be added later, so treat an unknown one as a rejection all the same. |\n| `dropped_count` | well-formed events did not fit in the limits of the call | How many were not stored because the call carried more than 500 events or the body was cut at 512 KiB. Send fewer events per call. |\n\n**The firmware has to read them.** `ok: true` does NOT mean every event was stored, so clearing the whole batch from the local buffer on a `200` without looking at `rejected_count` is exactly how events disappear without a trace. The rule to implement:\n\n- `rejected_count` **absent** - every event of the array was stored; delete the batch.\n- `rejected_count` **present** - the events listed in `rejected_events` were NOT stored, and **resending them unchanged will not store them either**: their format is what the server refused. Fix the format or keep them in a local log, but do not retry them in a loop. Everything not listed WAS stored.\n- `dropped_count` **present** - that many well-formed events were lost to the per-call limits; send smaller batches.\n\nRequest `3.3` sends an event the server cannot read and shows the real answer."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A fresh event per run. The contract wants UTC with NO fractional seconds: YYYY-MM-DDTHH:MM:SSZ.",
+                  "pm.collectionVariables.set(\"eventId\", pm.variables.replaceIn(\"{{$guid}}\"));",
+                  "pm.collectionVariables.set(\"eventTs\", new Date().toISOString().replace(/\\.\\d{3}Z$/, \"Z\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "",
+                  "var body = pm.response.json();",
+                  "pm.test(\"ok is true\", function () { pm.expect(body.ok).to.be.true; });",
+                  "pm.test(\"server_time is UTC with no fractional seconds\", function () {",
+                  "    pm.expect(body.server_time).to.match(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$/);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 Stored",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"online\",\n  \"metadata\": {\n    \"app_version\": \"face-guard\",\n    \"device_type\": \"F455\",\n    \"serial_port\": \"/dev/ttyACM0\",\n    \"user_count\": 42,\n    \"camera_available\": true,\n    \"relay_available\": true,\n    \"session_active\": false,\n    \"init_mode_active\": false,\n    \"auth_in_progress\": false,\n    \"storage\": {\n      \"path\": \"/\",\n      \"total_mb\": 29820,\n      \"used_mb\": 17540,\n      \"free_mb\": 12280,\n      \"free_pct\": 41.2,\n      \"low\": false\n    },\n    \"events\": [\n      {\n        \"event_id\": \"{{eventId}}\",\n        \"type\": \"access_granted\",\n        \"ts\": \"{{eventTs}}\",\n        \"user_id\": 1,\n        \"method\": \"card\"\n      }\n    ]\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/devices/3f9a2c7e5b184d6fa91c7e2b/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "devices",
+                    "3f9a2c7e5b184d6fa91c7e2b",
+                    "status"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"ok\": true,\n  \"server_time\": \"2026-12-15T15:04:12Z\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "3.2 Same event_id again (200, ignored)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"online\",\n  \"metadata\": {\n    \"app_version\": \"face-guard\",\n    \"device_type\": \"F455\",\n    \"serial_port\": \"/dev/ttyACM0\",\n    \"user_count\": 42,\n    \"camera_available\": true,\n    \"relay_available\": true,\n    \"session_active\": false,\n    \"init_mode_active\": false,\n    \"auth_in_progress\": false,\n    \"storage\": {\n      \"path\": \"/\",\n      \"total_mb\": 29820,\n      \"used_mb\": 17540,\n      \"free_mb\": 12280,\n      \"free_pct\": 41.2,\n      \"low\": false\n    },\n    \"events\": [\n      {\n        \"event_id\": \"{{eventId}}\",\n        \"type\": \"access_granted\",\n        \"ts\": \"{{eventTs}}\",\n        \"user_id\": 1,\n        \"method\": \"card\"\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/devices/{{deviceId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "devices",
+                "{{deviceId}}",
+                "status"
+              ]
+            },
+            "description": "Sends the SAME `event_id` as the previous request, without generating a new one. The server ignores the duplicate and answers `200` again.\n\nThis is the guarantee that lets a terminal resend its buffer after a lost or timed-out response: it will never create a double entry in the access log. Run 3.1 first, then this one."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "",
+                  "var body = pm.response.json();",
+                  "pm.test(\"ok is true\", function () { pm.expect(body.ok).to.be.true; });",
+                  "pm.test(\"server_time is UTC with no fractional seconds\", function () {",
+                  "    pm.expect(body.server_time).to.match(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$/);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 Duplicate ignored",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"online\",\n  \"metadata\": {\n    \"app_version\": \"face-guard\",\n    \"device_type\": \"F455\",\n    \"serial_port\": \"/dev/ttyACM0\",\n    \"user_count\": 42,\n    \"camera_available\": true,\n    \"relay_available\": true,\n    \"session_active\": false,\n    \"init_mode_active\": false,\n    \"auth_in_progress\": false,\n    \"storage\": {\n      \"path\": \"/\",\n      \"total_mb\": 29820,\n      \"used_mb\": 17540,\n      \"free_mb\": 12280,\n      \"free_pct\": 41.2,\n      \"low\": false\n    },\n    \"events\": [\n      {\n        \"event_id\": \"{{eventId}}\",\n        \"type\": \"access_granted\",\n        \"ts\": \"{{eventTs}}\",\n        \"user_id\": 1,\n        \"method\": \"card\"\n      }\n    ]\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/devices/3f9a2c7e5b184d6fa91c7e2b/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "devices",
+                    "3f9a2c7e5b184d6fa91c7e2b",
+                    "status"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"ok\": true,\n  \"server_time\": \"2026-12-15T15:04:12Z\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "3.3 Heartbeat with an unreadable event (200, reported)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"online\",\n  \"metadata\": {\n    \"app_version\": \"face-guard\",\n    \"device_type\": \"F455\",\n    \"user_count\": 42,\n    \"camera_available\": true,\n    \"relay_available\": true,\n    \"events\": [\n      {\n        \"event_id\": \"{{mixedEventId}}\",\n        \"type\": \"access_granted\",\n        \"ts\": \"{{mixedEventTs}}\",\n        \"user_id\": 1,\n        \"method\": \"card\"\n      },\n      {\n        \"event_id\": \"not-a-uuid\",\n        \"type\": \"access_denied\",\n        \"ts\": \"{{mixedEventTs}}\"\n      },\n      {\n        \"event_id\": \"{{mixedBadTypeEventId}}\",\n        \"type\": \"TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT\",\n        \"ts\": \"{{mixedEventTs}}\"\n      }\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/devices/{{deviceId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "devices",
+                "{{deviceId}}",
+                "status"
+              ]
+            },
+            "description": "Three events in one call: the first one is well formed, the second carries an `event_id` that is not a UUID and the third a `type` of 65 characters (the limit is 64). The answer is `200` - a heartbeat is never rejected over the events it carries - but it is NOT the bare acknowledgement of `3.1`: it carries `rejected_count` and `rejected_events` naming the two events the server could not read.\n\nWhat happened on the server: **the first event was stored, the other two were not.** They are gone, and sending them again exactly as they are would lose them again, because what failed is their format. This is the case the firmware has to handle: delete from the buffer only what the answer does not report back.\n\n`dropped_count` is absent here, and that is correct: nothing was lost to the limits of the call. It only appears when the call carries more than 500 events or the body is cut at 512 KiB, which is not something this request provokes - sending 500 events to see it would store 500 of them. See the table in `3.1`.\n\nRun `1.1` first: this request needs the device token."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Own variables, so re-running 3.2 after this request still resends the event_id of 3.1.",
+                  "pm.collectionVariables.set(\"mixedEventId\", pm.variables.replaceIn(\"{{$guid}}\"));",
+                  "pm.collectionVariables.set(\"mixedBadTypeEventId\", pm.variables.replaceIn(\"{{$guid}}\"));",
+                  "pm.collectionVariables.set(\"mixedEventTs\", new Date().toISOString().replace(/\\.\\d{3}Z$/, \"Z\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "",
+                  "var body = pm.response.json();",
+                  "pm.test(\"ok is true even though two events were not stored\", function () { pm.expect(body.ok).to.be.true; });",
+                  "pm.test(\"rejected_count counts the two unreadable events\", function () {",
+                  "    pm.expect(body.rejected_count).to.eql(2);",
+                  "});",
+                  "pm.test(\"rejected_events names the index and the reason of each one\", function () {",
+                  "    pm.expect(body.rejected_events).to.be.an(\"array\").with.lengthOf(2);",
+                  "    pm.expect(body.rejected_events[0].index).to.eql(1);",
+                  "    pm.expect(body.rejected_events[0].reason).to.eql(\"EVENT_ID_INVALID\");",
+                  "    pm.expect(body.rejected_events[0].event_id).to.eql(\"not-a-uuid\");",
+                  "    pm.expect(body.rejected_events[1].index).to.eql(2);",
+                  "    pm.expect(body.rejected_events[1].reason).to.eql(\"TYPE_INVALID\");",
+                  "});",
+                  "pm.test(\"the well-formed event is not reported back: it was stored\", function () {",
+                  "    var indexes = body.rejected_events.map(function (e) { return e.index; });",
+                  "    pm.expect(indexes).to.not.include(0);",
+                  "});",
+                  "pm.test(\"dropped_count is absent: nothing hit the limits of the call\", function () {",
+                  "    pm.expect(body).to.not.have.property(\"dropped_count\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4. Error cases",
+      "description": "Every documented failure, one request each, with the exact `detail` the server sends back. Error bodies are always `{\"detail\":\"...\"}` with `application/json` - including the ones produced by routing (404, 405) and by the size limit (413) - and `detail` is written for the technician standing in front of the terminal.\n\nThe requests **4.1 to 4.10 need no credentials and change nothing**, so they can be run before you pair anything. **4.11** needs an `installationId` that is already paired to other hardware, which is the case of the DEV installation, so it also runs as it is. **4.12 and 4.13 need a device token** (run `1.1` first) and **4.14** only happens after an administrator removes the terminal.\n\nCodes that are documented but should not be provoked on purpose are explained in the collection overview: `413` (body over the limit), `429` (rate limit), `500` and `503`.",
+      "item": [
+        {
+          "name": "4.1 Pair - wrong method (405)",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/installation/pair",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "installation",
+                "pair"
+              ]
+            },
+            "description": "Only `POST` is served on `/installation/pair`. Any other verb is a `405`, with the same JSON error body as the rest."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 405\", function () { pm.response.to.have.status(405); });",
+                  "pm.test(\"detail is \\\"Method not allowed\\\"\", function () { pm.expect(pm.response.json().detail).to.eql(\"Method not allowed\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "405 Method not allowed",
+              "originalRequest": {
+                "method": "GET",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/installation/pair",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "installation",
+                    "pair"
+                  ]
+                }
+              },
+              "status": "",
+              "code": 405,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Method not allowed\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "4.2 Pair - wrong content type (415)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/plain"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "not json",
+              "options": {
+                "raw": {
+                  "language": "text"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/installation/pair",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "installation",
+                "pair"
+              ]
+            },
+            "description": "The pairing body must be sent as `application/json`. This request sends `text/plain` on purpose."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 415\", function () { pm.response.to.have.status(415); });",
+                  "pm.test(\"detail is \\\"Unsupported media type\\\"\", function () { pm.expect(pm.response.json().detail).to.eql(\"Unsupported media type\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "415 Unsupported media type",
+              "originalRequest": {
+                "method": "POST",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "text/plain"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "not json",
+                  "options": {
+                    "raw": {
+                      "language": "text"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/installation/pair",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "installation",
+                    "pair"
+                  ]
+                }
+              },
+              "status": "",
+              "code": 415,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Unsupported media type\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "4.3 Pair - invalid MAC (422)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"installationId\": \"16e467fae6e2692c8255c33a\",\n  \"mac\": \"not-a-mac\",\n  \"serial\": \"10000000abcd1234\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/installation/pair",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "installation",
+                "pair"
+              ]
+            },
+            "description": "A field did not pass validation, and `detail` names the field. The three possible values:\n- `installationId invalid` - missing, not `[A-Za-z0-9_-]{1,128}`, or the body is not a JSON object.\n- `mac invalid` - not `xx:xx:xx:xx:xx:xx` (this request).\n- `serial invalid` - not 16 hex digits, or all zeros. A `dev-<name>` serial is accepted only on a development server, never on the hosted one.\n\nA `422` is a bug in what the terminal sends, not a state problem: fix the field and call again."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"detail is \\\"mac invalid\\\"\", function () { pm.expect(pm.response.json().detail).to.eql(\"mac invalid\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "422 mac invalid",
+              "originalRequest": {
+                "method": "POST",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"installationId\": \"16e467fae6e2692c8255c33a\",\n  \"mac\": \"not-a-mac\",\n  \"serial\": \"10000000abcd1234\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/installation/pair",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "installation",
+                    "pair"
+                  ]
+                }
+              },
+              "status": "",
+              "code": 422,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"mac invalid\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "4.4 Pair - invalid serial (422)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"installationId\": \"16e467fae6e2692c8255c33a\",\n  \"mac\": \"AA:BB:CC:DD:EE:FF\",\n  \"serial\": \"0000000000000000\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/installation/pair",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "installation",
+                "pair"
+              ]
+            },
+            "description": "The board serial must be 16 hex digits and not all zeros. This request sends a serial of the right length made of zeros."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"detail is \\\"serial invalid\\\"\", function () { pm.expect(pm.response.json().detail).to.eql(\"serial invalid\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "422 serial invalid",
+              "originalRequest": {
+                "method": "POST",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"installationId\": \"16e467fae6e2692c8255c33a\",\n  \"mac\": \"AA:BB:CC:DD:EE:FF\",\n  \"serial\": \"0000000000000000\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/installation/pair",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "installation",
+                    "pair"
+                  ]
+                }
+              },
+              "status": "",
+              "code": 422,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"serial invalid\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "4.5 Pair - unknown installation (404)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"installationId\": \"0000000000000000000000ff\",\n  \"mac\": \"AA:BB:CC:DD:EE:FF\",\n  \"serial\": \"10000000abcd1234\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/installation/pair",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "installation",
+                "pair"
+              ]
+            },
+            "description": "The `installationId` does not exist **on the server the terminal is calling**. The usual cause is a QR generated on another server: the id is valid, just not here. Generate a QR on the server the `serverLink` points at."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", function () { pm.response.to.have.status(404); });",
+                  "pm.test(\"detail is \\\"Installation not found; generate a QR on this server\\\"\", function () { pm.expect(pm.response.json().detail).to.eql(\"Installation not found; generate a QR on this server\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "404 Installation not found; generate a QR on this server",
+              "originalRequest": {
+                "method": "POST",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"installationId\": \"0000000000000000000000ff\",\n  \"mac\": \"AA:BB:CC:DD:EE:FF\",\n  \"serial\": \"10000000abcd1234\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/installation/pair",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "installation",
+                    "pair"
+                  ]
+                }
+              },
+              "status": "",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Installation not found; generate a QR on this server\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "4.6 User list - no Authorization header (401)",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/devices/000000000000000000000000/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "devices",
+                "000000000000000000000000",
+                "users"
+              ]
+            },
+            "description": "No `Authorization` header at all, or a header that is not `Bearer <token>`. The terminal keeps working from its cached list and retries."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 401\", function () { pm.response.to.have.status(401); });",
+                  "pm.test(\"detail is \\\"Missing bearer token\\\"\", function () { pm.expect(pm.response.json().detail).to.eql(\"Missing bearer token\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "401 Missing bearer token",
+              "originalRequest": {
+                "method": "GET",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/devices/000000000000000000000000/users",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "devices",
+                    "000000000000000000000000",
+                    "users"
+                  ]
+                }
+              },
+              "status": "",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Missing bearer token\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "4.7 User list - unknown token (401)",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{invalidToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/devices/000000000000000000000000/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "devices",
+                "000000000000000000000000",
+                "users"
+              ]
+            },
+            "description": "The header is well formed but the token is empty, longer than 512 characters, or unknown to the server - for example after the terminal record was deleted, or after a new pairing issued a replacement token and this one stopped working.\n\n**How to tell a `401` apart from the other two:** a `401` means \"I do not know this token\", a `403` means \"this token is not yours\", and only a `410` on the heartbeat means the terminal was removed. A `401` NEVER orders a wipe."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 401\", function () { pm.response.to.have.status(401); });",
+                  "pm.test(\"detail is \\\"Invalid device token\\\"\", function () { pm.expect(pm.response.json().detail).to.eql(\"Invalid device token\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "401 Invalid device token",
+              "originalRequest": {
+                "method": "GET",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{invalidToken}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/devices/000000000000000000000000/users",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "devices",
+                    "000000000000000000000000",
+                    "users"
+                  ]
+                }
+              },
+              "status": "",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Invalid device token\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "4.8 User list - wrong method (405)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/devices/000000000000000000000000/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "devices",
+                "000000000000000000000000",
+                "users"
+              ]
+            },
+            "description": "Only `GET` is served on `/devices/{id}/users`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 405\", function () { pm.response.to.have.status(405); });",
+                  "pm.test(\"detail is \\\"Method not allowed\\\"\", function () { pm.expect(pm.response.json().detail).to.eql(\"Method not allowed\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "405 Method not allowed",
+              "originalRequest": {
+                "method": "POST",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/devices/000000000000000000000000/users",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "devices",
+                    "000000000000000000000000",
+                    "users"
+                  ]
+                }
+              },
+              "status": "",
+              "code": 405,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Method not allowed\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "4.9 Heartbeat - wrong method (405)",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/devices/000000000000000000000000/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "devices",
+                "000000000000000000000000",
+                "status"
+              ]
+            },
+            "description": "Only `POST` is served on `/devices/{id}/status`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 405\", function () { pm.response.to.have.status(405); });",
+                  "pm.test(\"detail is \\\"Method not allowed\\\"\", function () { pm.expect(pm.response.json().detail).to.eql(\"Method not allowed\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "405 Method not allowed",
+              "originalRequest": {
+                "method": "GET",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/devices/000000000000000000000000/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "devices",
+                    "000000000000000000000000",
+                    "status"
+                  ]
+                }
+              },
+              "status": "",
+              "code": 405,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Method not allowed\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "4.10 Heartbeat - no Authorization header (401)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"online\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/devices/000000000000000000000000/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "devices",
+                "000000000000000000000000",
+                "status"
+              ]
+            },
+            "description": "A heartbeat without a token counts as a failed beat: the events stay buffered, the retry delay doubles up to 300 s and the door keeps working from the cached list. It does NOT mean the terminal was removed."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 401\", function () { pm.response.to.have.status(401); });",
+                  "pm.test(\"detail is \\\"Missing bearer token\\\"\", function () { pm.expect(pm.response.json().detail).to.eql(\"Missing bearer token\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "401 Missing bearer token",
+              "originalRequest": {
+                "method": "POST",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"online\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/devices/000000000000000000000000/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "devices",
+                    "000000000000000000000000",
+                    "status"
+                  ]
+                }
+              },
+              "status": "",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Missing bearer token\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "4.11 Pair - installation taken by other hardware (409)",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"installationId\": \"{{installationId}}\",\n  \"mac\": \"{{otherMac}}\",\n  \"serial\": \"{{otherSerial}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/installation/pair",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "installation",
+                "pair"
+              ]
+            },
+            "description": "Needs an `installationId` that is ALREADY paired to a different board, so it does NOT run as it comes: pair one of your own installations first (request 1.1) and leave `installationId` set to that one. It sends `otherSerial` and `otherMac`, so the server refuses it and **nothing changes**: the pairing that is in place keeps working and the terminal that owns it keeps its token.\n\n`409` has four causes, told apart by `detail`:\n- `Installation is already paired; generate a new QR` - paired to DIFFERENT hardware (`serial` or `mac` do not match). This request.\n- `Installation is no longer active; generate a new QR` - the installation is replaced or removed, or its site or door is gone.\n- `Hardware is registered to another customer; contact the administrator` - this board serial belongs to another customer.\n- `Server is not active for this customer; contact the administrator` - the customer service is suspended or revoked.\n\nNone of these is retried by the terminal: the technician fixes the cause and scans a new QR. Moving a terminal to another door is a new installation and a new QR, not an error."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", function () { pm.response.to.have.status(409); });",
+                  "pm.test(\"detail explains which of the four causes it is\", function () {",
+                  "    pm.expect(pm.response.json().detail).to.be.oneOf([",
+                  "        \"Installation is already paired; generate a new QR\",",
+                  "        \"Installation is no longer active; generate a new QR\",",
+                  "        \"Hardware is registered to another customer; contact the administrator\",",
+                  "        \"Server is not active for this customer; contact the administrator\"",
+                  "    ]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "409 Already paired to other hardware",
+              "originalRequest": null,
+              "status": "",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Installation is already paired; generate a new QR\"\n}"
+            },
+            {
+              "name": "409 Installation no longer active",
+              "originalRequest": null,
+              "status": "",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Installation is no longer active; generate a new QR\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "4.12 Heartbeat - broken JSON (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"status\": \"online\", ",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/devices/{{deviceId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "devices",
+                "{{deviceId}}",
+                "status"
+              ]
+            },
+            "description": "The only shape of body the heartbeat rejects outright. Everything else it absorbs: unknown `status`, missing `metadata`, unknown keys and events without `event_id` or `type` are dropped in silence and still answered `200`.\n\nNothing was stored, so the events stay buffered and are resent on the next beat. Needs a valid `deviceToken`: without one the answer is `401` instead, because authentication is checked first."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"detail is \\\"Invalid JSON\\\"\", function () { pm.expect(pm.response.json().detail).to.eql(\"Invalid JSON\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "400 Invalid JSON",
+              "originalRequest": null,
+              "status": "",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Invalid JSON\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "4.13 User list - token of another terminal (403)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/devices/000000000000000000000000/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "devices",
+                "000000000000000000000000",
+                "users"
+              ]
+            },
+            "description": "A VALID token used against a different terminal id. Set `deviceToken` to a real token and put another terminal id in the path.\n\n`403` on the user list has three causes:\n- `Token does not belong to this device` - the token belongs to another terminal id.\n- `Device removed` - this terminal was removed by the administrator. Note it is a `403` here and a `410` on the heartbeat: the removal is only ACTED UPON on the heartbeat.\n- `Binding revoked` - the customer service was revoked.\n\nOn the heartbeat, a `403` is handled exactly like a `401`: a failed beat, no wipe."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"detail is one of the three causes\", function () {",
+                  "    pm.expect(pm.response.json().detail).to.be.oneOf([",
+                  "        \"Token does not belong to this device\",",
+                  "        \"Device removed\",",
+                  "        \"Binding revoked\"",
+                  "    ]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "403 Token does not belong to this device",
+              "originalRequest": null,
+              "status": "",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Token does not belong to this device\"\n}"
+            },
+            {
+              "name": "403 Device removed",
+              "originalRequest": null,
+              "status": "",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Device removed\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "4.14 Heartbeat - terminal removed (410)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"online\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/devices/{{deviceId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "devices",
+                "{{deviceId}}",
+                "status"
+              ]
+            },
+            "description": "**The one code that orders a wipe.** It is answered from the moment an administrator removes the terminal in the Dashboard, and it keeps being answered afterwards - including while the customer service is suspended or revoked.\n\nWhat the firmware must do on a `410`, in this order: queue `device_revoked`, make one last status call, delete its identity file, erase every user and faceprint, and go back to init mode waiting for a new QR. That last call is NOT stored: the proof of the wipe is the server-side state.\n\nPairing a new QR on the same hardware brings the terminal back, with the same `device` id while its record exists.\n\nDo not confuse it with `401` or `403`, which are failed beats and never wipe anything. To reproduce it you need an administrator to remove the terminal in the Dashboard."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 410\", function () { pm.response.to.have.status(410); });",
+                  "pm.test(\"detail is \\\"Device removed\\\"\", function () { pm.expect(pm.response.json().detail).to.eql(\"Device removed\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "410 Device removed",
+              "originalRequest": null,
+              "status": "",
+              "code": 410,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "Cache-Control",
+                  "value": "no-store"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Device removed\"\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://itsumw-dev.idfactory.me",
+      "type": "string"
+    },
+    {
+      "key": "installationId",
+      "value": "4c7c865996de057b8611a842",
+      "type": "string"
+    },
+    {
+      "key": "mac",
+      "value": "02:6C:4A:F1:9C:28",
+      "type": "string"
+    },
+    {
+      "key": "serial",
+      "value": "5146a08bfdf6f2ed",
+      "type": "string"
+    },
+    {
+      "key": "otherMac",
+      "value": "BB:CC:DD:EE:FF:AA",
+      "type": "string"
+    },
+    {
+      "key": "otherSerial",
+      "value": "20000000dcba4321",
+      "type": "string"
+    },
+    {
+      "key": "deviceId",
+      "value": "<<FILLED-IN-AUTOMATICALLY-BY-REQUEST-1.1>>",
+      "type": "string"
+    },
+    {
+      "key": "deviceToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "heartbeatIntervalSec",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "eventId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "eventTs",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "mixedEventId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "mixedBadTypeEventId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "mixedEventTs",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "invalidToken",
+      "value": "nope-not-a-real-token",
+      "type": "string"
+    }
+  ]
+}

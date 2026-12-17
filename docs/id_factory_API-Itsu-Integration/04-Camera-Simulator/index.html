@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- REQ-88: nada externo. La URL del servidor no se conoce al compilar: connect-src admite http(s) y la app lo reduce
+         al origen configurado en cuanto se conoce (ver src/app/csp.ts).
+         Esta es la politica de la app empaquetada y no se relaja. El servidor de desarrollo agrega 'unsafe-inline' a
+         style-src sobre la marcha porque Vite inyecta el CSS en etiquetas <style> (ver el complemento
+         csp-style-src-solo-desarrollo en vite.config.ts); el build emite el CSS como archivo y no lo necesita. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; worker-src 'self' blob:; connect-src 'self' http: https:; base-uri 'none'; form-action 'none'; object-src 'none'"
+    />
+    <title>Itsu Camera Simulator</title>
+    <script type="module" crossorigin src="./assets/index-Cnl_lCWr.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DvLjlj0j.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

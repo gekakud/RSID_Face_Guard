@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./web-CnO8hIoJ.js","./index-Cnl_lCWr.js","./index-DvLjlj0j.css"])))=>i.map(i=>d[i]);
+import{l as e,t}from"./index-Cnl_lCWr.js";var n=e(`Share`,{web:()=>t(()=>import(`./web-CnO8hIoJ.js`).then(e=>new e.ShareWeb),__vite__mapDeps([0,1,2]),import.meta.url)});async function r(e,t){let r=e.length>1e5?e.slice(-1e5):e;await n.share({title:t,text:r,dialogTitle:`Enviar log`})}export{r as shareNative};
