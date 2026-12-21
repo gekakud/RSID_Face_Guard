@@ -12,7 +12,7 @@ cd "$REPO"
 
 PATHS=(main_web.py config.py requirements.txt run_main_web.sh run_service.sh
        card_backends_impl db demo_ui face_auth gui_web hardware observability
-       provisioning provisioning_keys qr_scanner rpi_py_build_lib session)
+       provisioning qr_scanner rpi_py_build_lib session)
 
 COMMIT=$(git rev-parse --short HEAD)
 DIRTY=""; [[ -n $(git status --porcelain -- "${PATHS[@]}") ]] && DIRTY="-dirty"

@@ -38,7 +38,7 @@ Edit [itsu.profile](itsu.profile): one `KEY=VALUE` per line, value is a Python l
 - Rendering is not in `config.py`. `itsu-kiosk` sets `RSID_GPU=1` and `QT_QPA_PLATFORM=wayland` (GPU on native Wayland, as `run_service.sh` does). To use Xwayland and software rendering: `touch ~/.config/itsu-kiosk/software` on the board and restart the session.
 
 ## What the package holds
-Runtime folders only: `main_web.py`, `config.py`, `requirements.txt`, the two run scripts, and `card_backends_impl db demo_ui face_auth gui_web hardware observability provisioning provisioning_keys qr_scanner rpi_py_build_lib session`. It leaves out docs, server, Windows libs, SDK sources, logs and every `.json` file, and adds a `VERSION` file (commit, `-dirty` if there are uncommitted changes, build time).
+Runtime folders only: `main_web.py`, `config.py`, `requirements.txt`, the two run scripts, and `card_backends_impl db demo_ui face_auth gui_web hardware observability provisioning qr_scanner rpi_py_build_lib session`. It leaves out docs, server, Windows libs, SDK sources, logs and every `.json` file, and adds a `VERSION` file (commit, `-dirty` if there are uncommitted changes, build time).
 
 ## Back up the board
 1. Shut the board down. Hold SW2 and power it on, with USB-C connected to this Pi.
