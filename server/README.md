@@ -316,8 +316,8 @@ SSH.
    ```
    Check from the Pi: `curl http://192.168.1.50:8000/healthz`.
 2. **Create the installation.** Fill the form at `/new`.
-3. **Pair.** Boot the device with `config.INIT_MODE_ENABLED = True` and hold the
-   QR to the camera. Keep it near the middle of the picture, because the
+3. **Pair.** Boot the unpaired device (no `device_identity.json`). It stays in init
+   mode until a QR pairs it. Hold the QR to the camera. Keep it near the middle of the picture, because the
    preview is cropped to the centre square. The log should show `qr_accepted`
    and `Device identity saved`, and the screen should read "Device paired".
 4. **Confirm.** The device appears on the dashboard and goes green. `last_seen`

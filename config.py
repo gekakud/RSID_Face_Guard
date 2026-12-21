@@ -125,18 +125,14 @@ AUTH_SESSION_TIMEOUT_SEC = 10.0
 # behaviour (NFR-03).
 PREVIEW_LEAD_IN_MS = 700
 
-# Init mode: init mode is the entry state on every start (rev 1.3 / T16). The
-# app always enters init mode first -- a brief live camera preview that scans
-# for a technician QR code (maintenance/reset/config) -- before the normal
-# idle/session flow. If a valid, signed QR is detected within
-# INIT_MODE_DURATION_SEC, a maintenance flow is entered; otherwise the app
-# hands off to regular operation.
+# Init mode is the entry state on every start (rev 1.3 / T16): a live camera
+# preview that scans for an installation QR before the normal idle/session flow.
 #
-# INIT_MODE_ENABLED no longer gates *entry* -- it only sizes the scan window:
-#   True  -> a real INIT_MODE_DURATION_SEC-long QR-scan window.
-#   False -> a zero-length window (enter, then immediately end); provisioning
-#            stays reachable through the exact same code path.
-INIT_MODE_ENABLED = True
+# A device with no identity (not paired yet) stays in init mode, scanning, until
+# a QR pairs it -- the duration below does not apply to it.
+# A paired device scans for INIT_MODE_DURATION_SEC, so an installer can move it
+# to another door with a new QR, then goes on to normal operation. 0 means no
+# window: enter and leave straight away.
 INIT_MODE_DURATION_SEC = 8.0
 
 # After a bind that changes the device mode the app exits with this code so the

@@ -167,7 +167,7 @@ holds only the `WebSessionView` adapter, `QtScheduler` and platform glue.
 
 | ID | Status | Evidence / gap |
 |---|---|---|
-| [FR-PROV-01](SOFTWARE_REQUIREMENTS.md#fr-prov-01) | ✅ | **T16 done.** `controller.start_init_mode()` always enters and emits `init_mode_entered`, then either runs the scan window or ends at delay 0; called unconditionally from `GUIWeb._on_load_finished()`. `INIT_MODE_ENABLED` sizes the window only |
+| [FR-PROV-01](SOFTWARE_REQUIREMENTS.md#fr-prov-01) | ✅ | **T16 done.** `controller.start_init_mode()` always enters and emits `init_mode_entered`, then either runs the scan window or ends at delay 0; called unconditionally from `GUIWeb._on_load_finished()`. `INIT_MODE_ENABLED` was removed later: an unpaired device stays in init mode until paired, a paired one scans for `INIT_MODE_DURATION_SEC` |
 | [FR-PROV-02](SOFTWARE_REQUIREMENTS.md#fr-prov-02) | ✅ | Envelope schema documented and parsed in `qr_scanner/qr_scanner.py` |
 | [FR-PROV-03](SOFTWARE_REQUIREMENTS.md#fr-prov-03) | ✅ | **T19 done (B7).** All four offline checks present in `QRScanner._verify()`; the in-process `_seen_nonces` set is **deleted** — replay protection is server-side on the single-use token (SRS rev 1.2). `nonce` is still parsed and forwarded to registration. Closes SRS [D12](SOFTWARE_REQUIREMENTS.md#d12) |
 | [FR-PROV-04](SOFTWARE_REQUIREMENTS.md#fr-prov-04) | ✅ | `_load_public_keys()`; an empty trust store rejects all |
@@ -750,7 +750,7 @@ see [§3](#3-batches-and-device-validation).
 | 7 | **T10** Identity file `0600` | Temp file created `0o600` via `os.open`; mode re-asserted after `os.replace`. *(B0)* |
 | 8 | **T11** Validate QR `command` | `EXPECTED_COMMAND` check in `_verify()`, warning-level per FR-PROV-05. *(B0)* |
 | 9 | **T12** Log score and threshold | One decision line per path carrying `sdk_success`, `score`, `threshold` and the verdict. *(B0)* |
-| 10 | **T16** Init mode on every start | `start_init_mode()` always enters and emits `init_mode_entered`; `INIT_MODE_ENABLED` sizes the window only (0-length = enter-then-end, `end_init_mode()` idempotent). *(B2)* |
+| 10 | **T16** Init mode on every start | `start_init_mode()` always enters and emits `init_mode_entered`; an unpaired device stays in init mode until paired and a paired one scans for `INIT_MODE_DURATION_SEC` (`INIT_MODE_ENABLED` was removed; 0-length = enter-then-end, `end_init_mode()` idempotent). *(B2)* |
 | 11 | **T17** systemd unit | `face-guard.service` runs `main_web.py`, `Restart=always`, with the `rpi_py_build_lib` `LD_LIBRARY_PATH` that the old unit lacked; dead `docs/rsid-host-mode.service` deleted. *(2026-08-31)* |
 | 12 | **Fix** Remote DB sync re-armed on bind (FR-DB-07) | Detail below. |
 | 13 | **T7** `card_only` mode | `controller._handle_card_only()` pulses the relay straight from a valid, `active` card — no session, no preview, no biometric call; `_card_only_busy` holds the reader off for the result hold; a failed pulse emits `access_output_failed`. Closes SRS [D2](SOFTWARE_REQUIREMENTS.md#d2); covered by `session/tests/test_card_only.py`. |
@@ -868,17 +868,17 @@ ported web UI is behaviourally unchanged:
 
 ### B2 device checklist
 
-Init mode is the entry state on **every** start (T16); `INIT_MODE_ENABLED` only
-sizes the scan window.
+Init mode is the entry state on **every** start (T16). An unpaired device stays in it
+until a QR pairs it; a paired one scans for `INIT_MODE_DURATION_SEC`.
 
-1. **Already-bound terminal still scans** — boot a bound device with
-   `INIT_MODE_ENABLED=True` → overlay + camera at startup; a valid QR
-   re-provisions without a factory reset.
+1. **Already-bound terminal still scans** — boot a bound device → overlay +
+   camera at startup; a valid QR re-provisions without a factory reset.
 2. **Window timeout** — nothing presented → overlay times out after
    `INIT_MODE_DURATION_SEC`, UI returns to idle.
-3. **Disabled = zero-length window** — `INIT_MODE_ENABLED=False` → no lingering
-   overlay or preview, straight to idle, and `init_mode_entered` still emitted
-   (single path).
+3. **Zero-length window** — `INIT_MODE_DURATION_SEC=0` → no lingering overlay or
+   preview, straight to idle, and `init_mode_entered` still emitted (single path).
+4. **Unpaired device waits** — boot with no `device_identity.json` → stays in
+   init mode past the window until a QR pairs it.
 
 *(The rev 1.1 item "`gui_qt` unchanged" is dropped — the directory no longer
 exists.)*

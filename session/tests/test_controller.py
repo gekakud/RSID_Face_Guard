@@ -211,6 +211,59 @@ def test_init_mode_times_out_to_idle(make_controller, sched, view, preview):
     assert c.init_mode_active is False
 
 
+def test_unpaired_device_stays_in_init_mode(make_controller, sched, view):
+    c = make_controller(INIT_MODE_DURATION_SEC=8.0, is_bound=lambda: False)
+    c.start_init_mode()
+
+    sched.advance(60_000)   # far past the normal 8 s window
+    assert c.init_mode_active is True
+    assert ("hide_overlay",) not in view.calls
+
+
+def test_unpaired_device_still_scans_and_binds(make_controller, sched):
+    calls = []
+    c = make_controller(INIT_MODE_DURATION_SEC=8.0, is_bound=lambda: False,
+                        qr_payload={"installationId": "abc"}, on_qr_payload=calls.append)
+    c.start_init_mode()
+    sched.advance(1000)
+    assert calls == [{"installationId": "abc"}]
+
+
+def test_unpaired_device_stays_in_init_mode_even_with_zero_duration(make_controller, sched):
+    c = make_controller(INIT_MODE_DURATION_SEC=0.0, is_bound=lambda: False)
+    c.start_init_mode()
+    sched.advance(60_000)
+    assert c.init_mode_active is True
+
+
+def test_paired_device_still_times_out(make_controller, sched):
+    c = make_controller(INIT_MODE_DURATION_SEC=8.0, is_bound=lambda: True)
+    c.start_init_mode()
+    sched.advance(8000)
+    assert c.init_mode_active is False
+
+
+def test_init_mode_ends_after_pairing(make_controller, sched):
+    state = {"bound": False}
+    c = make_controller(INIT_MODE_DURATION_SEC=8.0, is_bound=lambda: state["bound"])
+    c.start_init_mode()
+    sched.advance(30_000)
+    assert c.init_mode_active is True
+    state["bound"] = True          # the pairing finished
+    c.end_init_mode()              # what the window does 3 s after a good bind
+    assert c.init_mode_active is False
+
+
+def test_reentering_init_mode_keeps_a_single_scan(make_controller, sched):
+    calls = []
+    c = make_controller(INIT_MODE_DURATION_SEC=8.0, is_bound=lambda: False,
+                        qr_payload={"installationId": "abc"}, on_qr_payload=calls.append)
+    c.start_init_mode()
+    c.start_init_mode()            # e.g. after a failed pairing
+    sched.advance(200)
+    assert len(calls) == 1
+
+
 def test_init_mode_tap_does_not_start_session(make_controller, host):
     c = make_controller(DEVICE_MODE="face_only")
     c.start_init_mode()
@@ -263,14 +316,14 @@ def test_end_init_mode_is_idempotent(make_controller, view):
 # Init mode -- always the entry state (T16 / rev 1.3)
 # --------------------------------------------------------------------------- #
 
-def test_disabled_init_mode_enters_then_immediately_ends(make_controller, sched, view, preview):
-    # INIT_MODE_ENABLED=False no longer skips entry: we enter (single path),
-    # then hand off to normal operation via a delay-0 end. No scan window, no
-    # lingering overlay, no camera preview.
+def test_zero_duration_enters_then_immediately_ends(make_controller, sched, view, preview):
+    # A zero-length window still enters (single path), then hands off to normal
+    # operation via a delay-0 end. No scan window, no lingering overlay, no
+    # camera preview.
     from observability import events as ev
     ev.clear()
 
-    c = make_controller(INIT_MODE_ENABLED=False)
+    c = make_controller(INIT_MODE_DURATION_SEC=0.0)
     c.start_init_mode()
 
     # Entry happened and the lifecycle event fired exactly as when enabled.
@@ -287,11 +340,11 @@ def test_disabled_init_mode_enters_then_immediately_ends(make_controller, sched,
     assert view.calls[-1] == ("idle",)
 
 
-def test_disabled_init_mode_does_not_scan(make_controller, sched, view, preview):
+def test_zero_duration_does_not_scan(make_controller, sched, view, preview):
     seen = []
     payload = {"door_id": "d1", "site_id": "s1", "customer_id": "c1"}
     c = make_controller(
-        INIT_MODE_ENABLED=False,
+        INIT_MODE_DURATION_SEC=0.0,
         qr_payload=payload,
         on_qr_payload=lambda p: seen.append(p),
     )
@@ -304,8 +357,8 @@ def test_disabled_init_mode_does_not_scan(make_controller, sched, view, preview)
 
 
 def test_zero_duration_falls_back_to_immediate_end(make_controller, sched, view, preview):
-    # Enabled but a zero-length duration collapses onto the same single path.
-    c = make_controller(INIT_MODE_ENABLED=True, INIT_MODE_DURATION_SEC=0.0)
+    # A zero-length duration collapses onto the same single path.
+    c = make_controller(INIT_MODE_DURATION_SEC=0.0)
     c.start_init_mode()
 
     assert ("overlay", "Init Mode") not in view.calls

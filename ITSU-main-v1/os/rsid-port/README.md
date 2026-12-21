@@ -27,7 +27,7 @@ The deploy:
 4. Installs the kiosk script `bringup/kiosk/itsu-kiosk`, disables the bring-up service `itsu-rfid-beep` (it holds the card reader port `/dev/ttyAMA3`, and the app crashes at start in the card modes while it runs; the buzzer no longer beeps on a card), and installs `libwayland-egl1` if missing.
 5. Restarts the kiosk session. The app starts by itself and the script prints its log lines.
 
-The board is **unpaired after every deploy**. Show the installation QR to the camera within the first 8 seconds after the app starts (`INIT_MODE_DURATION_SEC`). The server must be reachable and the board's clock correct (NTP on; the board has no clock battery).
+The board is **unpaired after every deploy**. The app stays in init mode (camera on) until it is paired, so show the installation QR to the camera whenever you are ready. The server must be reachable and the board's clock correct (NTP on; the board has no clock battery).
 
 The script uses `BatchMode`, so it needs your SSH key on the board (`ssh-copy-id itsu@10.0.0.9`). The board's login is `itsu` / `itsu`. Other SSH options: `SSH_OPTS="..."`.
 

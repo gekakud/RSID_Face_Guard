@@ -161,7 +161,7 @@ terminal can *report* and how fresh its data is, never what it can *decide*.
 
 | State | Behaviour |
 |---|---|
-| `init_mode` | **The entry state.** Hardware discovery and initialisation, then a live preview scanning for a provisioning QR for a bounded window. Entered on every start, whether or not the terminal is already bound, so a technician can re-provision ([FR-PROV-10](#fr-prov-10)). Only the *duration* is configurable: `INIT_MODE_ENABLED = false` is equivalent to a zero-length window that falls straight through to `idle` (or `unbound` if no identity) |
+| `init_mode` | **The entry state.** Hardware discovery and initialisation, then a live preview scanning for a provisioning QR (for a bounded window when the terminal is bound, with no limit when it is not). Entered on every start, whether or not the terminal is already bound, so a technician can re-provision ([FR-PROV-10](#fr-prov-10)). A terminal with no identity stays here until a QR pairs it. A bound terminal scans for `INIT_MODE_DURATION_SEC` (0 = a zero-length window that falls straight through to `idle`) |
 | `binding` | QR accepted; network profile applied and registration in flight |
 | `unbound` | **Development/debug only** — a production terminal is not usable until bound. No identity; no server sync; QR instruction shown. Does not scan; a restart re-enters `init_mode` |
 | `idle` | Screensaver; card monitor armed; heartbeat running |
@@ -587,9 +587,10 @@ flowchart TD
 
 <a id="fr-prov-01"></a>**FR-PROV-01** Init mode is the terminal's entry state: on every start it
 shall show a live preview and scan for a provisioning QR for
-`INIT_MODE_DURATION_SEC`, whether or not it is already bound. If nothing is
-found within the window the terminal shall fall through to `idle`
-(or `unbound` when no identity exists) with no additional delay.
+`INIT_MODE_DURATION_SEC`, whether or not it is already bound. A bound terminal that finds nothing
+within the window shall fall through to `idle` with no additional delay.
+A terminal with no identity shall stay in init mode, scanning, until a QR
+pairs it.
 Configuration controls only the duration of this
 window, not whether it is entered.
 
@@ -1102,7 +1103,7 @@ suspend a user without deleting their enrolment.
 | `PREVIEW_LEAD_IN_MS` | Live-preview lead-in before the first match attempt ([NFR-03](#nfr-03)) |
 | `CUSTOM_THRESHOLD` | Score fallback acceptance threshold |
 | `RUN_WITH_RELAY`, `RELAY_PIN`, `RELAY_ACTIVE_LOW`, `RELAY_DEFAULT_OFF` | Access output |
-| `INIT_MODE_ENABLED`, `INIT_MODE_DURATION_SEC` | Provisioning scan window |
+| `INIT_MODE_DURATION_SEC` | Provisioning scan window of a bound terminal |
 | `PROVISIONING_PUBLIC_KEYS_DIR` | Ed25519 trust store |
 | `DEVICE_IDENTITY_FILE` | Credential file location |
 | `HEARTBEAT_INTERVAL_SEC` | Default status cadence |
@@ -1310,7 +1311,7 @@ list.
 | <a id="d12"></a>D12 | [FR-PROV-03](#fr-prov-03), [NFR-14](#nfr-14) | *Was:* an in-process nonce set in `qr_scanner/qr_scanner.py` duplicated replay protection that rev 1.2 moved server-side; being process-local it reset on every restart, so it looked protective without being so | ✅ **Resolved** (T19, rev 1.6) — `_seen_nonces` and its rejection branch deleted from `QRScanner.__init__()` / `_verify()`; the module docstring no longer lists "replayed nonce". The `nonce` field is still parsed and forwarded to registration for the server to cross-check against the single-use token row ([FR-API-07](#fr-api-07)) |
 | <a id="d13"></a>D13 | [FR-PROV-06](#fr-prov-06) | *Was:* the `command` field was documented but never checked — any signed envelope was honoured | ✅ **Resolved** (T11/B0) — `EXPECTED_COMMAND` check in `qr_scanner/qr_scanner.py` `_verify`, rejected at warning level (benign per [FR-PROV-05](#fr-prov-05)) |
 | <a id="d14"></a>D14 | [FR-PROV-09](#fr-prov-09), [FR-DATA-03](#fr-data-03) | *Was:* identity file written atomically and gitignored, but no `chmod 0600` anywhere | ✅ **Resolved** (T10/B0) — `provisioning/identity.py:100,104`: temp file created `0o600` via `os.open`, mode re-asserted on the final path after `os.replace` |
-| <a id="d15"></a>D15 | [FR-PROV-01](#fr-prov-01) | Init mode runs only when `INIT_MODE_ENABLED` (`web_window.py:549`); spec requires entry on every start, config controlling duration only | **Done** (T16, 2026-08-26): unconditional entry via `session/controller.py:215-243`; `INIT_MODE_ENABLED` now sizes the window only |
+| <a id="d15"></a>D15 | [FR-PROV-01](#fr-prov-01) | Init mode runs only when `INIT_MODE_ENABLED` (`web_window.py:549`); spec requires entry on every start, config controlling duration only | **Done** (T16, 2026-08-26): unconditional entry via `session/controller.py:215-243`; `INIT_MODE_ENABLED` sized the window only and has since been removed |
 | <a id="d16"></a>D16 | [FR-API-07](#fr-api-07), [FR-API-13](#fr-api-13) | Server re-registration creates a **new** device row (`server/main.py:301-326`); every device is seeded from one default user template (`:335-339`) | **Change required** (T14) |
 | <a id="d17"></a>D17 | [FR-NET-03](#fr-net-03), [FR-LOG-04](#fr-log-04) | `APPLY_NETWORK_PROFILE = True` was checked in; Wi-Fi password passed on the `nmcli` argv, exposing it in the process list | ✅ **Resolved** (T15) — `config.APPLY_NETWORK_PROFILE = False` by default; `network.apply()` sets the passphrase via `nmcli connection edit` on stdin (`_store_psk()`, `psk-flags 0`) instead of the argv, and verifies it persisted system-owned (`_psk_is_stored()`) |
 | <a id="d18"></a>D18 | [NFR-21](#nfr-21) | *Was:* `docs/rsid-host-mode.service` targeted a nonexistent script; `face-guard.service` launched `main_qt.py` — which the Qt removal then **deleted**, leaving an unbootable unit | ✅ **Resolved** (T17, 2026-08-31) — `face-guard.service` runs `main_web.py` with `Restart=always` and the `rpi_py_build_lib` `LD_LIBRARY_PATH`; `docs/rsid-host-mode.service` deleted |

@@ -290,7 +290,8 @@ def make_controller(sched, view, preview, host):
     created = []
 
     def _make(host_service=None, page_ready=True, qr_payload=None,
-              frame=object(), on_qr_payload=None, relay=None, **config_overrides):
+              frame=object(), on_qr_payload=None, relay=None, is_bound=None,
+              **config_overrides):
         # Most tests assert on the FIRST auth attempt synchronously, so they
         # opt out of the preview lead-in by default (0 == the original
         # fire-immediately behaviour, NFR-03). Tests covering the lead-in pass
@@ -316,6 +317,7 @@ def make_controller(sched, view, preview, host):
             latest_frame=lambda: frame,
             on_qr_payload=on_qr_payload,
             is_page_ready=lambda: page_ready,
+            is_bound=is_bound,
         )
 
     yield _make

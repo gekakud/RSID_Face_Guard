@@ -217,7 +217,6 @@ Edit `config.py`:
 | `DEVICE_MODE` | your choice | Used because no server supplies a mode. `card_only`, `card_and_face`, `face_only` (default) or `time_registry`. |
 | `CARD_READER_BACKEND` | `"gwiot_hid"` | Real USB HID reader. `"wiegand_gpio"` is the older GPIO reader, `"simulated"` is for development. Not used in `face_only`. |
 | `RUN_WITH_RELAY` | `True` | Drives the relay. Set `False` on a bench without relay hardware. |
-| `INIT_MODE_ENABLED` | `False` | Init mode scans a QR for `INIT_MODE_DURATION_SEC` (8 s) at every start. With no server it only delays start-up. Per the comment in `config.py`, `False` gives a zero-length window. *Not tested.* |
 | `APPLY_NETWORK_PROFILE` | `False` | No Wi-Fi from a QR, so no polkit rule is needed. |
 | `KIOSK_BORDERLESS` | see section 7 | Fullscreen or window. |
 

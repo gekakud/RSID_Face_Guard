@@ -449,6 +449,8 @@ class GUIWeb(QMainWindow):
             latest_frame=self._latest_frame,
             on_qr_payload=self._begin_binding,
             is_page_ready=lambda: self._page_ready and self.binding.identity is not None,
+            # No identity file = not paired: stay in init mode until a QR pairs it.
+            is_bound=lambda: self.binding.identity is not None,
         )
         self.js_bridge.tap_detected.connect(self.controller.on_user_tapped)
         self.js_bridge.direction_changed.connect(self.controller.set_direction)
@@ -706,8 +708,8 @@ class GUIWeb(QMainWindow):
         # (no-card mode) or the card monitor detects a registered card
         # (card mode). Either path calls start_session(). On first load,
         # init mode is always the entry state (T16 / rev 1.3): the controller
-        # enters it unconditionally, then hands off to normal operation --
-        # immediately when INIT_MODE_ENABLED is False (zero-length window).
+        # enters it unconditionally; an unpaired device stays there until a QR
+        # pairs it, a paired one hands off after INIT_MODE_DURATION_SEC.
         self.controller.start_init_mode()
 
     # =====================================================

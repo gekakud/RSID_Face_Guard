@@ -119,7 +119,7 @@ per **FR-STATE-04/05**: the access decision must be identical in both cases.
 **Status:** ⏸️ **Deferred — do not run against B10.** Split out of T9 as [T9a](IMPLEMENTATION_PLAN.md#t9a) and deferred by stakeholder ruling (2026-09-16): the fix was implemented, reviewed and withdrawn as large relative to its value. Current behaviour swallows Card B until A's hold expires. Not a safety defect — a swallowed tap is a retry, never an unintended unlock. Expected to fail; re-enable this flow when T9a lands.
 
 ### 3.5a Card tap during init mode is ignored
-**Pre:** `INIT_MODE_ENABLED=True`, `card_and_face` mode; fresh boot with the init-mode overlay on screen and the QR scan window open.
+**Pre:** a paired device, `card_and_face` mode; fresh boot with the init-mode overlay on screen and the QR scan window open.
 **Steps:** During the scan window, tap a **registered** card. Then present a valid QR. After the window ends, tap the same card again.
 **Expected:** The tap starts **no** session and does not steal the camera — the preview keeps scanning and the overlay stays up; no `access_granted`/`access_denied`, no relay pulse. The QR still binds normally. After the window closes, the same card starts a session as usual.
 **Verifies:** FR-SESS-03, FR-PROV-01, T9(2).

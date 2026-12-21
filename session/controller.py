@@ -40,6 +40,7 @@ class SessionController:
         latest_frame=None,
         on_qr_payload=None,
         is_page_ready=lambda: True,
+        is_bound=None,
     ):
         """Wire the controller to its collaborators.
 
@@ -57,6 +58,9 @@ class SessionController:
             qr_scanner: optional ``QRScanner`` for init mode.
             latest_frame: optional ``callable() -> np.ndarray | None``.
             on_qr_payload: optional ``callable(payload)`` to perform binding.
+            is_bound: optional ``callable() -> bool``. When given and it returns
+                False (no device identity), init mode has no time limit: it
+                keeps scanning for an installation QR until the device is paired.
             is_page_ready: ``callable() -> bool`` guarding until UI is loaded.
         """
         self._host = host_service
@@ -69,6 +73,7 @@ class SessionController:
         self._latest_frame = latest_frame
         self._on_qr_payload = on_qr_payload
         self._is_page_ready = is_page_ready
+        self._is_bound = is_bound
 
         self._session_active = False
         self._session_card_id = None
@@ -521,26 +526,34 @@ class SessionController:
         """Enter init mode -- the entry state on every start (T16 / FR-PROV-01).
 
         Init mode is *always* entered so provisioning is reachable via a single
-        code path. ``INIT_MODE_ENABLED`` no longer gates entry: it merely picks
-        the window length. When enabled (and the configured duration is > 0) we
-        run a real QR-scan window that falls back to idle on timeout; otherwise
-        the window has zero length -- we enter, emit the same lifecycle event,
-        then schedule ``end_init_mode`` at delay 0 so we immediately hand off to
-        normal operation. ``end_init_mode`` is idempotent, so an enter-then-end
-        with no user-visible lingering overlay is safe.
+        code path. An unpaired device (``is_bound`` says False) has no time
+        limit. A paired device gets a QR-scan window of ``INIT_MODE_DURATION_SEC``
+        that falls back to idle on timeout; when that is 0 the window has zero
+        length -- we enter, emit the same lifecycle event, then schedule
+        ``end_init_mode`` at delay 0 so we immediately hand off to normal
+        operation. ``end_init_mode`` is idempotent, so an enter-then-end with no
+        user-visible lingering overlay is safe.
         """
+        # Re-entry must not leave an older scan/timer running.
+        self._cancel_init_timers()
         self._init_mode_active = True
         events.emit(EventType.INIT_MODE_ENTERED)
 
         duration_ms = int(config.INIT_MODE_DURATION_SEC * 1000)
-        if config.INIT_MODE_ENABLED and duration_ms > 0:
+        # An unpaired device has nothing to fall back to, so it stays here
+        # until a QR pairs it (it ends via end_init_mode after a good bind).
+        unbound = self._is_bound is not None and not self._is_bound()
+        if unbound or duration_ms > 0:
             self._view.show_camera()
             self._view.show_overlay("Init Mode")
             self._preview.resume()
             self._qr_scan_handle = self._sched.call_interval(200, self._qr_scan_tick)
-            self._init_timer_handle = self._sched.call_later(
-                duration_ms, self.end_init_mode
-            )
+            if unbound:
+                log.info("Device is not paired -- staying in init mode until a QR pairs it")
+            else:
+                self._init_timer_handle = self._sched.call_later(
+                    duration_ms, self.end_init_mode
+                )
         else:
             # Zero-length window: enter then immediately end (single path).
             self._init_timer_handle = self._sched.call_later(0, self.end_init_mode)
