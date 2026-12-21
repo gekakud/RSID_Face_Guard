@@ -16,7 +16,7 @@ for _ in $(seq 40); do
     sleep 1
     pgrep -f '[m]ain_web.py' >/dev/null && tail -n +"$((N0 + 1))" "$LOG" | grep -q "FaceAuthenticator connected" && break
 done
-if pgrep -f '[m]ain_web.py' >/dev/null; then echo "app running"; else echo "app NOT running (kiosk holds the standby screen 2 min after a quick crash)"; fi
+if pgrep -f '[m]ain_web.py' >/dev/null; then echo "app running"; else echo "app NOT running"; fi
 tail -n 4 "$LOG" | cut -c1-150
 echo "QR window is open for the first 8 s after the start: show the QR now if you need to pair"
 REMOTE

@@ -43,10 +43,9 @@ The 12V jack goes through U6 LM74202 ideal diode → R66 0R → `INT_12V`, so th
 USB-C VBUS feeds the TPS2117 5V mux, so **while USB-C is plugged a PoE failure is masked**.
 D6 won't light: R28 isn't fitted, and it would only signal T2P on PoE+.
 
-[`itsu-powerlog`](itsu-powerlog.sh) runs as a service on the bring-up unit and writes
-`/home/itsu/power-log.txt` every 0.5 s: time, uptime, `get_throttled`, EXT5V, eth carrier. The
-journal is persistent. After each step, read the log tail and `journalctl --list-boots`;
-a new `# boot` line or a new boot ID means the unit reset.
+The 0.5 s power logger (`itsu-powerlog`) was removed from the repo and the bring-up unit. For a new
+power test, sample `vcgencmd get_throttled`, `vcgencmd pmic_read_adc EXT5V_V` and the eth0 carrier by hand.
+The journal is persistent: after each step, read `journalctl --list-boots`; a new boot ID means the unit reset.
 1. Running on 12V + USB-C: plug the PoE cable. Expect no reset, `thr=0x0`, eth=1.
 2. Unplug the 12V. Expect no reset. The backlight stays on, since it now runs from PoE 12V.
 3. Unplug USB-C as well (expect no reset), then unplug and replug the PoE cable to confirm a cold boot on
@@ -129,7 +128,7 @@ Order: things that need nothing first, then measurements, then external equipmen
    - Software fixes applied:
      - CPU governor **schedutil**. Raspberry Pi OS's ondemand tuning held the idle CPU at 2.4 GHz / 0.85 V
        ~85% of the time; now ~0% at 0.75 V, ≈0.5 W and ~7 °C less.
-     - The kiosk standby screen pauses CSS animations (~3% CPU instead of ~150%).
+     - The standby screen that paused CSS animations (~3% CPU instead of ~150%) was removed.
    - Still needed: a heatsink (or thermal path to the enclosure). Any real load (animated UI, the app) will
      throttle without one.
 9. **RTC backup**: VBAT (J1-76) has no battery on the board; time is lost at power-off without network time.

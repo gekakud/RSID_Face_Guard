@@ -2,7 +2,7 @@
 """See and poke the kiosk page from ssh, via Chromium DevTools (stdlib only).
 
 itsu-kiosk starts the UI with QTWEBENGINE_REMOTE_DEBUGGING=127.0.0.1:9222, so
-the page (face-guard app or standby screen) is reachable from the unit itself.
+the page (the face-guard app) is reachable from the unit itself.
 
   cdp.py eval 'document.body.dataset.state'     # run JS, print the result
   cdp.py shot /tmp/ui.png                       # screenshot of the page

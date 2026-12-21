@@ -1,7 +1,0 @@
-[Unit]
-Description=ITSU bring-up power logger (/home/itsu/power-log.txt)
-[Service]
-ExecStart=/home/itsu/itsu-powerlog.sh
-Restart=always
-[Install]
-WantedBy=multi-user.target

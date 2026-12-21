@@ -54,4 +54,4 @@ Backup taken 2026-12-10, before any OS change: `itsu-emmc-20261210-1326.img` (15
 ## Status
 - Run on the board: the first version of the build and deploy, QR pairing over Ethernet, GPU mode on native Wayland (after installing `libwayland-egl1`).
 - Not run end to end: the current `deploy-to-itsu.sh` (clean deploy, profile), `backup-emmc.sh`, `restore-emmc.sh`.
-- Open: the board sits at 85-88 C and throttles in both rendering modes; after 32 h the renderer grew to 1.2 GB and the 2 GB board filled its swap (cause not found, `/tmp/memlog.sh` on the board logs it).
+- Open: the board sits at 85-88 C and throttles in both rendering modes; after 32 h the renderer grew to 1.2 GB and the 2 GB board filled its swap (cause not found).

@@ -1,11 +1,10 @@
 #!/bin/bash
 # ITSU bring-up: show the RealSense live view full-screen for N seconds (default 120).
-# Tap the panel to end it early. itsu-kiosk then returns to the app or standby screen.
+# Tap the panel to end it early. itsu-kiosk then returns to the app.
 #   itsu-camview [secs]
 secs="${1:-120}"
 mkdir -p "$HOME/.config/itsu-kiosk"
 echo "$secs" > "$HOME/.config/itsu-kiosk/camview"
 # Free the camera: stop whatever UI holds it; the supervisor picks up the request.
 pkill -f "[m]ain_web.py"
-pkill -f "[k]iosk_standby.py"
 echo "camera view requested for ${secs}s"

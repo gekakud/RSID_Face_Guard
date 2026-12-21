@@ -1,15 +1,14 @@
 #!/bin/bash
-# ITSU kiosk supervisor: keeps a UI on the round panel at all times.
+# ITSU kiosk supervisor: runs the face-guard app on the round panel.
 #
 # Started from ~/.config/labwc/autostart; runs until its labwc session ends
 # (labwc exiting ends the tty1 login, getty logs in again and starts labwc anew).
 #
-#  - face-guard app (RSID_Face_Guard/main_web.py) when it is enabled
+#  - the face-guard app (RSID_Face_Guard/main_web.py) runs when it is enabled
 #    (~/.config/itsu-kiosk/app-enabled exists) AND a RealSense serial port is present;
-#  - otherwise the standby screen (kiosk_standby.py: the web UI's screensaver,
-#    animations paused to keep the software renderer cool).
-# Whatever exits is restarted. If the app dies within 60 s, the standby screen is
-# held for 2 min before the next try, so a failing app can't leave the panel black.
+#  - otherwise nothing runs and the panel stays blank; it checks again every second.
+# Whatever exits is restarted. If the app dies within 60 s, the next try waits 2 min,
+# so a failing app can't spin.
 #
 # Log: /tmp/itsu-kiosk.log
 
@@ -36,69 +35,29 @@ else
     export RSID_GPU=1 QT_QPA_PLATFORM=wayland
 fi
 
-STANDBY_JS='window.deviceUI.screensaverBasic();
-(function () { var s = document.createElement("style");
-  s.textContent = "*,*::before,*::after{animation-play-state:paused!important;transition:none!important}";
-  document.head.appendChild(s); })();'
-
 log() { echo "$(date '+%F %T') [itsu-kiosk] $*"; }
 session_alive() { [ -z "$LABWC_PID" ] || kill -0 "$LABWC_PID" 2>/dev/null; }
 camera_present() { compgen -G "/dev/ttyACM*" > /dev/null; }
 
-# Memory log (every 5 min) + safety net: the web renderer grows over days on the 2 GB board.
-# Restarts the app when the renderer passes MAX_RENDERER_MB (not in the first 10 min after a start).
-MEMLOG="$HOME/itsu-memlog.txt"
-MAX_RENDERER_MB="${MAX_RENDERER_MB:-900}"
-memwatch() {
-    local n=0 pid rss app avail up
-    while sleep 60; do
-        n=$((n + 1))
-        pid=$(pgrep -f '[m]ain_web.py' | head -1)
-        [ -n "$pid" ] || continue
-        rss=$(ps -eo rss,args | awk '/[Q]tWebEngineProcess.*--type=renderer/ {s+=$1} END {print int(s/1024)}')
-        app=$(ps -o rss= -p "$pid" | awk '{print int($1/1024)}')
-        avail=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
-        up=$(ps -o etimes= -p "$pid" | tr -d ' ')
-        if [ $((n % 5)) -eq 1 ]; then
-            echo "$(date '+%F %T') up=${up}s app=${app}M renderer=${rss}M avail=${avail}M $(vcgencmd measure_temp 2>/dev/null)" >> "$MEMLOG"
-            [ "$(stat -c %s "$MEMLOG")" -gt 1000000 ] && tail -n 2000 "$MEMLOG" > "$MEMLOG.tmp" && mv "$MEMLOG.tmp" "$MEMLOG"
-        fi
-        if [ "${rss:-0}" -gt "$MAX_RENDERER_MB" ] && [ "${up:-0}" -gt 600 ]; then
-            log "renderer ${rss}M > ${MAX_RENDERER_MB}M after ${up}s: restarting the app"
-            echo "$(date '+%F %T') WATCHDOG restart: renderer=${rss}M" >> "$MEMLOG"
-            pkill -TERM -f '[m]ain_web.py'
-        fi
-    done
-}
-
 log "start (labwc pid ${LABWC_PID:-?}, display $DISPLAY)"
 for _ in $(seq 60); do xdpyinfo > /dev/null 2>&1 && break; sleep 1; done
 
-memwatch &
-trap 'kill $! 2>/dev/null' EXIT
-hold=0
+wait_until=0
 while session_alive; do
     if [ -f "$CAMVIEW" ]; then  # bring-up camera view requested (itsu-camview)
         secs=$(cat "$CAMVIEW" 2>/dev/null); rm -f "$CAMVIEW"
         log "camera view for ${secs:-120} s"
         "$PY" "$KDIR/camview.py" --secs "${secs:-120}" --screenshot /tmp/camview.png
         log "camera view exited rc=$?"
-        hold=0
-    elif [ -f "$ENABLE" ] && camera_present && [ "$hold" -eq 0 ]; then
+        wait_until=0
+    elif [ -f "$ENABLE" ] && camera_present && [ "$SECONDS" -ge "$wait_until" ]; then
         log "starting the face-guard app"
         t=$SECONDS
         (cd "$APP" && exec "$PY" main_web.py)
         rc=$?
         log "app exited rc=$rc after $((SECONDS - t)) s"
-        # rc 0 = clean stop (SIGTERM/restart-app.sh), rc 75 = self-restart after a bind: no hold
-        case "$rc" in 0|75) ;; *) [ $((SECONDS - t)) -lt 60 ] && hold=120 ;; esac
-    else
-        args=(--state "$STANDBY_JS")
-        [ -f "$ENABLE" ] && args+=(--exit-on-camera --min-secs "$hold")
-        log "standby screen$([ "$hold" -gt 0 ] && echo " (held ${hold}s after an app failure)")"
-        "$PY" "$KDIR/kiosk_standby.py" "${args[@]}"
-        log "standby exited rc=$?"
-        hold=0
+        # rc 0 = clean stop (SIGTERM/restart-app.sh), rc 75 = self-restart after a bind: no wait
+        case "$rc" in 0|75) ;; *) [ $((SECONDS - t)) -lt 60 ] && wait_until=$((SECONDS + 120)) ;; esac
     fi
     sleep 1
 done

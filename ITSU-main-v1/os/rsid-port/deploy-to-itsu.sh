@@ -43,6 +43,13 @@ mv /tmp/rsid-stage/RSID_Face_Guard "$APP"
 mv ~/.rsid-venv "$APP/.venv"
 python3 $D/apply-profile.py "$APP/config.py" $D/itsu.profile
 cp $D/itsu-kiosk ~/itsu-kiosk/itsu-kiosk
+# bring-up leftovers: standby screen, power logger and memory logs are not part of the product
+rm -f ~/itsu-kiosk/kiosk_standby.py ~/itsu-memlog.txt ~/memlogger.py ~/memlogger.out ~/memlog-itsu.csv
+if systemctl list-unit-files itsu-powerlog.service 2>/dev/null | grep -q itsu-powerlog; then
+  sudo systemctl disable --now itsu-powerlog 2>/dev/null || true
+  sudo rm -f /etc/systemd/system/itsu-powerlog.service && sudo systemctl daemon-reload
+fi
+sudo rm -f ~/itsu-powerlog.sh ~/power-log.txt
 rm -f ~/.config/itsu-kiosk/gpu
 # the bring-up reader service holds /dev/ttyAMA3, which the app's card reader needs
 sudo systemctl disable --now itsu-rfid-beep 2>/dev/null || true

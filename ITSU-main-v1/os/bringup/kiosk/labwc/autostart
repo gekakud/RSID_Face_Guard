@@ -1,5 +1,5 @@
 # ITSU kiosk: the panel's native orientation is upright ("normal"); override with ITSU_TRANSFORM if needed
 OUT=$(wlr-randr | awk "/^DSI/{print \$1; exit}")
 wlr-randr --output "$OUT" --transform ${ITSU_TRANSFORM:-normal} >> /tmp/labwc-autostart.log 2>&1
-# Keep a UI on the panel at all times: face-guard app or the standby screen (see itsu-kiosk)
+# Run the face-guard app on the panel (see itsu-kiosk)
 ~/itsu-kiosk/itsu-kiosk >> /tmp/itsu-kiosk.log 2>&1 &

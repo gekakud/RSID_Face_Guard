@@ -3,7 +3,7 @@
 Not part of the product. itsu-kiosk runs it when ~/.config/itsu-kiosk/camview exists
 (the file holds the duration in seconds); `itsu-camview [secs]` sets that up and stops
 the app so the camera is free. A tap or the timeout ends it, and the kiosk returns to
-the app or standby screen.
+the app.
 
 Plain Qt widget, no QtWebEngine: the centre square of the 704x1280 portrait stream,
 mirrored like the app's own preview, with an fps and countdown line.

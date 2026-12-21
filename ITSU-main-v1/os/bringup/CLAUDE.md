@@ -22,8 +22,7 @@ findings. Last worked on 2026-11-08.
 | [io/PLAN.md](io/PLAN.md) | **Source of truth for test status**: results table, pin map, test sequence, PoE procedure, findings 1–14 |
 | [io/itsu-io](io/itsu-io) | Device-side IO test tool (`/usr/local/bin/itsu-io` on the unit) |
 | [io/rounds/](io/rounds/) | Guided hands-on tests shown full-screen on the panel, started by SW1 |
-| [io/itsu-powerlog.sh](io/itsu-powerlog.sh) | 0.5 s power logger for the PoE / hand-over tests (running on the unit as a service) |
-| [kiosk/](kiosk/README.md) | labwc kiosk, `itsu-kiosk` supervisor, standby screen, face-guard app setup (`configure-face-guard.sh` + `face-guard-itsu.patch`), `itsu-camview` live camera view, `cdp.py` page inspection/screenshots |
+| [kiosk/](kiosk/README.md) | labwc kiosk, `itsu-kiosk` supervisor, face-guard app setup (`configure-face-guard.sh` + `face-guard-itsu.patch`), `itsu-camview` live camera view, `cdp.py` page inspection/screenshots |
 | [tools/miniproxy.py](tools/miniproxy.py) | Run on the Mac to give the unit internet over the USB-C link (apt/pip) |
 
 **Results checklist artifact:** https://claude.ai/artifact/W6kbMVgT2XG2dTQMqwnJ3t.
@@ -45,7 +44,6 @@ findings. Last worked on 2026-11-08.
 
 ## Next steps (in rough priority order)
 1. **PoE test.** The user plugs, Claude reads the logs. Procedure in [io/PLAN.md](io/PLAN.md#poe-test).
-   - When done, stop the logger: `sudo systemctl disable --now itsu-powerlog`.
 2. **Door inputs (door1/door2) are pending.** Round 1 logged no change and round 2 timed out unstarted.
    - Re-run `itsu-io doors` while the user shorts J9-1 / J9-2 to J9-3.
 3. **eth-leds:** ask the user what the J3 LEDs do.
@@ -86,13 +84,12 @@ findings. Last worked on 2026-11-08.
 - schedutil governor, the usb0 no-gateway drop-in, `eee=off` and Asia/Jerusalem: applied by hand.
   `firstboot/user-data` / `prepare-image.sh` now include them.
 - Persistent journal: applied by hand, now also in `user-data`.
-- `itsu-powerlog` service enabled, writing `/home/itsu/power-log.txt`.
 - **Clock:** set by hand and written to the RTC. There is no RTC battery or time sync, so a power-off
   loses it.
   - There is no `hwclock` binary. Set the RTC from Python with the `RTC_SET_TIME` ioctl on `/dev/rtc0`.
 - **Face-guard app:**
   - `~/RSID_Face_Guard`: app checkout and `.venv`, built on Python 3.11 compiled into `/usr/local`;
-  - `~/itsu-kiosk/`: copies of the `kiosk/` scripts (`itsu-kiosk`, `kiosk_standby.py`, `camview.py`,
+  - `~/itsu-kiosk/`: copies of the `kiosk/` scripts (`itsu-kiosk`, `camview.py`,
     `itsu-camview` (also linked in /usr/local/bin), `cdp.py`, `configure-face-guard.sh` + patch);
   - the app checkout carries the config/patch changes (`git diff` there), and `app-enabled` is set;
   - camera `gpio=` lines in config.txt and the RealSense udev rule: applied by hand, also in the image files.
@@ -106,7 +103,7 @@ findings. Last worked on 2026-11-08.
 - **To see the panel from ssh,** use `~/itsu-kiosk/cdp.py shot /tmp/ui.png` (web UI), or
   `camview.py --screenshot`. There is no screenshot tool for the compositor.
 - **The face-guard UI's state names are misleading:** `screensaver-basic` = idle, `idle` = camera view.
-- **Killing the app within 60 s of its start** makes `itsu-kiosk` hold the standby screen for 2 min.
+- **Killing the app within 60 s of its start** makes `itsu-kiosk` wait 2 min before the next try.
   That is by design, so wait or restart labwc.
 - **SW1 is KEY_POWER:** a press shuts the unit down. Hands-on tests wrap the press in
   `sudo systemd-inhibit --what=handle-power-key --mode=block ...`.
@@ -115,7 +112,7 @@ findings. Last worked on 2026-11-08.
 - **`wlr-randr --transform`** takes `normal|90|180|270|flipped*`, not `0`.
 - **The UI is slow and hot:**
   - QtWebEngine renders in **software** here; GPU rendering stalls.
-  - Animated pages cost ~1.5 cores. The standby screen pauses CSS animations to stay at ~3%.
+  - Animated pages cost ~1.5 cores.
 - **Pi OS's tuned `ondemand` governor** kept the idle CPU at 2.4 GHz: use schedutil (in `user-data`).
 - **Orientation:** the panel's native orientation is upright. No DT rotation, no touch swap.
   An earlier `rotation=<90>` was a quarter-turn off.

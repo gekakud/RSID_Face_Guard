@@ -18,22 +18,16 @@ The app is deployed with [`../../rsid-port/`](../../rsid-port/README.md).
 
 The UI is on screen about 20 s after power-on.
 
-## Always a UI on screen
-`itsu-kiosk` keeps exactly one UI running and restarts whatever exits:
+## Supervisor
+`itsu-kiosk` runs the face-guard app and restarts it when it exits:
 - **Face-guard app** (`main_web.py`): runs only when `~/.config/itsu-kiosk/app-enabled`
   exists **and** a RealSense serial port (`/dev/ttyACM*`) is present.
-- **Otherwise, the standby screen** ([`kiosk_standby.py`](kiosk_standby.py)): the web UI's
-  screensaver (logo, clock, "tap to enter").
-  - Its CSS animations are paused. That cuts the software rendering from ~150% CPU to ~3%,
-    and the CPU stays in the mid 70s °C instead of throttling at 85.
-  - A tap shows the page's idle screen; standby returns to the screensaver after ~30 s.
-  - If the page fails to load or its renderer dies, it reloads.
-  - It hands over to the app when the camera appears.
-- **If the app dies within 60 s,** the standby screen is held 2 min before the next try,
-  so a crashing app can't leave the panel black.
+- **Otherwise nothing runs** and the panel stays blank. It checks again every second.
+  There is no standby screen and no memory or power logging.
+- **If the app dies within 60 s,** the next try waits 2 min, so a crashing app can't spin.
 - **If labwc itself dies,** the tty1 login ends, getty logs in again and the whole chain restarts.
   - Tested 2026-11-08: the UI was back ~2 s after `kill -9` of the UI and ~1 s after `kill -9` of labwc.
-- **Nothing blanks the screen:**
+- **Nothing blanks the screen while the app runs:**
   - labwc has no idle blanking (no swayidle);
   - Xwayland's screensaver timeout is 0 and it has no DPMS;
   - the backlight is a plain on/off GPIO.
