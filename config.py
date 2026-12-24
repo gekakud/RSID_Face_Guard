@@ -263,6 +263,9 @@ WINDOW_HEIGHT = 720
 # Folder holding the designer-provided web UI (index.html, app.js, styles.css)
 WEB_UI_DIR = "demo_ui"
 
+# False turns off UI animations, blur and fades (for weak boards like ITSU).
+UI_ANIMATIONS_ENABLED = True
+
 # Loopback port the web UI + MJPEG camera stream are served on.
 WEB_FRAME_PORT = 8791
 

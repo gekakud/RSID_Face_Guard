@@ -591,3 +591,22 @@ body[data-state="screensaver-basic"] .attendance { display: none; }
   .blob { animation: none !important; }
   .saver__hint { animation: none !important; opacity: 0.9; }
 }
+
+/* No-animation mode (config.UI_ANIMATIONS_ENABLED = False): no motion, blur or fades. */
+.no-anim *, .no-anim *::before, .no-anim *::after {
+  animation: none !important;
+  transition: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  filter: none !important;
+  will-change: auto !important;
+}
+.no-anim .blob { display: none; }
+.no-anim .saver__mesh { background: radial-gradient(circle at 50% 50%, #4a3a9a 0%, #2a1f66 45%, #140c2e 100%); }
+html.no-anim body[data-state="success"] .dot,
+html.no-anim body[data-state="failed"] .dot, html.no-anim body[data-state="unavailable"] .dot { opacity: 1; transform: none; }
+html.no-anim body[data-state="success"] .smile-draw,
+html.no-anim body[data-state="failed"] .frown-draw,
+html.no-anim body[data-state="unavailable"] .frown-draw { stroke-dashoffset: 12; }
+.no-anim .saver__hint { opacity: 0.9; }
+.no-anim .attendance { background: rgba(40, 32, 80, 0.85); }

@@ -204,6 +204,8 @@ def _status_overlay_show_js(text: str) -> str:
         "if(d){d.textContent=" + escaped + ";d.style.display='flex';}})();"
     )
 
+NO_ANIM_JS = "document.documentElement.classList.add('no-anim');"
+
 STATUS_OVERLAY_HIDE_JS = (
     "(function(){var d=document.getElementById('rsid-status-overlay');"
     "if(d){d.style.display='none';}})();"
@@ -702,6 +704,8 @@ class GUIWeb(QMainWindow):
         self._page_ready = True
         self.view.page().runJavaScript(_qwebchannel_js() + BRIDGE_SETUP_JS)
         self.view.page().runJavaScript(STATUS_OVERLAY_SETUP_JS)
+        if not config.UI_ANIMATIONS_ENABLED:
+            self.view.page().runJavaScript(NO_ANIM_JS)
         hint = "Tap the display to enter" if config.mode_uses_tap_to_wake() else "Tap your card to enter"
         self.device_ui.set_hint_text(hint)
         # UI rests on its native screensaver; the user wakes it by tapping

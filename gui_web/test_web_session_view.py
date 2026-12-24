@@ -61,3 +61,9 @@ def test_camera_screens_open_the_stream():
 
     assert ui.calls == ["stream=True", "camera", "stream=True", "camera"]
 
+
+
+def test_no_anim_js_adds_class():
+    from gui_web.web_window import NO_ANIM_JS
+
+    assert "no-anim" in NO_ANIM_JS and "classList.add" in NO_ANIM_JS
