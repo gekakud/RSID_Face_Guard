@@ -16,3 +16,4 @@ device_identity.json
 
 # Id Factory test client pairing token
 id_factory_server_client/state.json
+id_factory_server_client/device_state_*.json
